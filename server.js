@@ -44,7 +44,14 @@ const PASSWORD = process.env.APP_PASSWORD || (process.env.NODE_ENV === 'producti
 const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const SESSION_DAYS = 30;
 const CSS = fs.readFileSync(path.join(__dirname, 'public', 'style.css'));
-const LOGO = fs.readFileSync(path.join(__dirname, 'public', 'logo.png'));
+// Public files: logo, home-screen icons, app manifest.
+const STATIC = {};
+for (const [file, type] of [['logo.png', 'image/png'], ['apple-touch-icon.png', 'image/png'], ['icon-192.png', 'image/png'], ['icon-512.png', 'image/png'],
+  ['icon-maskable-512.png', 'image/png'], ['favicon-32.png', 'image/png'], ['manifest.webmanifest', 'application/manifest+json']]) {
+  STATIC['/' + file] = { body: fs.readFileSync(path.join(__dirname, 'public', file)), type };
+}
+STATIC['/favicon.ico'] = STATIC['/favicon-32.png'];
+STATIC['/apple-touch-icon-precomposed.png'] = STATIC['/apple-touch-icon.png'];
 
 // ---------- sessions (signed cookie) ----------
 function sign(v) { return crypto.createHmac('sha256', SECRET).update(v).digest('hex'); }
@@ -161,7 +168,7 @@ async function handle(req, res) {
   const m = req.method;
 
   if (p === '/style.css') { res.writeHead(200, { 'Content-Type': 'text/css', 'Cache-Control': 'public, max-age=3600' }); return res.end(CSS); }
-  if (p === '/logo.png') { res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' }); return res.end(LOGO); }
+  if (STATIC[p]) { res.writeHead(200, { 'Content-Type': STATIC[p].type, 'Cache-Control': 'public, max-age=86400' }); return res.end(STATIC[p].body); }
   if (p === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
 
   if (p === '/login' && m === 'GET') return send(res, 200, V.loginPage(PASSWORD ? '' : 'APP_PASSWORD is not set on the server.'));
