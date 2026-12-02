@@ -48,7 +48,7 @@ const CSS = fs.readFileSync(path.join(__dirname, 'public', 'style.css'));
 // Public files: logo, home-screen icons, app manifest.
 const STATIC = {};
 for (const [file, type] of [['logo.png', 'image/png'], ['apple-touch-icon.png', 'image/png'], ['icon-192.png', 'image/png'], ['icon-512.png', 'image/png'],
-  ['icon-maskable-512.png', 'image/png'], ['favicon-32.png', 'image/png'], ['manifest.webmanifest', 'application/manifest+json']]) {
+  ['icon-maskable-512.png', 'image/png'], ['favicon-32.png', 'image/png'], ['manifest.webmanifest', 'application/manifest+json'], ['grid.js', 'text/javascript; charset=utf-8']]) {
   STATIC['/' + file] = { body: fs.readFileSync(path.join(__dirname, 'public', file)), type };
 }
 STATIC['/favicon.ico'] = STATIC['/favicon-32.png'];
