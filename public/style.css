@@ -74,3 +74,18 @@ form.card > .btn { margin-top: 12px; }
 
 footer.foot { max-width:1100px; margin: 8px auto 28px; padding: 0 18px; color: var(--muted); font-size: 13px; text-align:center; }
 footer.foot a { color: var(--muted); }
+
+.pill.new { background: var(--bluebg); color: #005F85; }
+.doc { padding: 6px 0; border-top: 1px solid var(--line); } .doc:first-of-type { border-top: 0; }
+.upload { display:flex; gap: 8px; flex-wrap: wrap; align-items:center; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.firm { display:grid; grid-template-columns: minmax(200px, 1fr) 2fr; gap: 12px; padding: 12px 4px; border-top: 1px solid var(--line); align-items:center; }
+.firm:first-child { border-top: 0; } .firm .what span { display:block; color: var(--muted); font-size: 13px; }
+.linkbox { display:flex; gap: 6px; flex-wrap: wrap; align-items:center; } .linkbox input { flex: 1 1 240px; font-size: 13px; color: var(--muted); background: var(--bg); }
+.public { max-width: 640px; margin: 0 auto; }
+.pubhead { text-align:center; padding: 10px 0 6px; } .pubhead img { width: 170px; height:auto; } .pubhead h1 { margin: 6px 0 2px; } .pubhead p { margin: 0 0 14px; }
+.docask { grid-column: 1 / -1; display:flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--bg); border-radius: 8px; }
+.docask input[type=file] { background:#fff; }
+.btn.big { width: 100%; padding: 14px; font-size: 16px; background: var(--blue); color: #04222F; }
+.hp { position:absolute; left:-9999px; height:0; overflow:hidden; }
+.center { text-align:center; } .small { font-size: 13px; }
+@media (max-width: 640px) { .firm { grid-template-columns: 1fr; } }

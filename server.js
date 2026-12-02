@@ -7,6 +7,37 @@ const crypto = require('node:crypto');
 const db = require('./lib/db');
 const V = require('./lib/views');
 const { STATES, DOC_STATUSES, MISSING, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
+const { readRaw, parseMultipart } = require('./lib/multipart');
+
+const MB = 1024 * 1024;
+const FIRM_FILE_MAX = 15 * MB;      // per file on the public form
+const STAFF_FILE_MAX = 150 * MB;    // per file when staff upload (audio recordings)
+const ALLOWED_EXT = new Set(['pdf', 'doc', 'docx', 'txt', 'rtf', 'jpg', 'jpeg', 'png', 'heic', 'tif', 'tiff', 'mp3', 'm4a', 'wav', 'aac', 'ogg', 'wma', 'amr', 'mp4', 'mov']);
+const DOC_KINDS = ['demand', 'response', 'summary', 'audio', 'other'];
+const EMAIL_RE = /^[^\s@<>"'?&]+@[^\s@<>"'?&]+\.[^\s@<>"'?&]+$/;
+
+function fileExt(name) { return (path.extname(name || '').slice(1) || '').toLowerCase(); }
+
+// Save an uploaded file to the data disk under a random name. Returns null if the type or size is not allowed.
+function saveDoc(bookingId, kind, file, max, by) {
+  if (!file || !file.data.length || file.data.length > max || !ALLOWED_EXT.has(fileExt(file.filename))) return null;
+  const clean = path.basename(file.filename).replace(/[^\w.\- ()]/g, '_').slice(-120);
+  const stored = `${crypto.randomBytes(12).toString('hex')}.${fileExt(file.filename)}`;
+  fs.writeFileSync(path.join(db.DOCS_DIR, stored), file.data);
+  db.prepare('INSERT INTO documents (booking_id, kind, filename, stored, size, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)').run(bookingId, kind, clean, stored, file.data.length, by);
+  return clean;
+}
+
+// Simple limit on public form submissions per address.
+const hits = new Map();
+function tooMany(ip) {
+  const now = Date.now();
+  const list = (hits.get(ip) || []).filter((t) => now - t < 3600000);
+  list.push(now);
+  hits.set(ip, list);
+  if (hits.size > 5000) hits.clear();
+  return list.length > 20;
+}
 
 const PORT = process.env.PORT || 3000;
 const PASSWORD = process.env.APP_PASSWORD || (process.env.NODE_ENV === 'production' ? '' : 'nutris');
@@ -57,6 +88,7 @@ function cleanBooking(f) {
     dme_time: f.dme_time || null,
     law_firm: f.law_firm?.trim() || null,
     requested_by: f.requested_by?.trim() || null,
+    requested_email: EMAIL_RE.test((f.requested_email || '').trim()) ? f.requested_email.trim() : null,
     client_name: f.client_name?.trim() || null,
     client_phone: f.client_phone?.trim() || null,
     address: f.address?.trim() || null,
@@ -99,6 +131,23 @@ function candidates(b) {
     .sort((a, c) => c.owed - a.owed || a.priority - c.priority || a.name.localeCompare(c.name));
 }
 
+const BOOKING_COLS = ['dme_date', 'dme_time', 'law_firm', 'requested_by', 'requested_email', 'client_name', 'client_phone', 'address', 'city', 'state', 'doctor',
+  'demand_status', 'response_status', 'client_called', 'summary_sent', 'cancelled', 'notes', 'firm_id', 'source'];
+function insertBooking(b) {
+  const row = Object.fromEntries(BOOKING_COLS.map((c) => [c, b[c] ?? null]));
+  row.source = b.source || 'staff';
+  return db.prepare(`INSERT INTO bookings (${BOOKING_COLS.join(', ')}) VALUES (${BOOKING_COLS.map((c) => ':' + c).join(', ')})`).run(row).lastInsertRowid;
+}
+
+function cleanFirm(f) {
+  return {
+    name: f.name?.trim() || null,
+    contact_name: f.contact_name?.trim() || null,
+    email: EMAIL_RE.test((f.email || '').trim()) ? f.email.trim() : null,
+    phone: f.phone?.trim() || null,
+  };
+}
+
 function csvCell(v) {
   const s = v === null || v === undefined ? '' : String(v);
   const safe = /^[=+\-@]/.test(s) ? "'" + s : s; // stop spreadsheets running it as a formula
@@ -123,6 +172,40 @@ async function handle(req, res) {
     return redirect(res, '/', { 'Set-Cookie': `ns=${makeSession()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}${secure}` });
   }
   if (p === '/logout') return redirect(res, '/login', { 'Set-Cookie': 'ns=; HttpOnly; Path=/; Max-Age=0' });
+
+  // Public booking form for law firms (no login; each firm has its own link).
+  let mm;
+  if ((mm = p.match(/^\/r\/([A-Za-z0-9_-]{8,40})$/))) {
+    const firm = db.prepare('SELECT * FROM firms WHERE token = ? AND active = 1').get(mm[1]);
+    if (!firm) return send(res, 404, V.requestGone());
+    if (m === 'GET') return send(res, 200, V.requestPage(firm));
+    if (m === 'POST') {
+      const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+      if (tooMany(ip)) return send(res, 429, V.requestPage(firm, {}, 'Too many requests from this connection. Please call 661-362-8333.'));
+      let parsed;
+      try { parsed = parseMultipart(await readRaw(req, 2 * FIRM_FILE_MAX + 2 * MB), req.headers['content-type']); }
+      catch (e) { return send(res, 413, V.requestPage(firm, {}, 'Those files are too large. Each file can be up to 15 MB.')); }
+      const f = parsed.fields;
+      if (f.website) return send(res, 200, V.requestThanks(firm, { client_name: f.client_name || '', dme_date: '' })); // bots fill the hidden field
+      const b = cleanBooking({ ...f, demand_status: f.demand_status, response_status: f.response_status });
+      b.law_firm = firm.is_general ? b.law_firm : firm.name;
+      b.firm_id = firm.is_general ? null : firm.id;
+      b.source = 'form';
+      b.client_called = 0; b.summary_sent = 0; b.cancelled = 0;
+      const missing = !b.dme_date || !b.dme_time || !b.client_name || !b.client_phone || !b.address || !b.city || !b.state || !b.requested_by || !b.requested_email || !b.law_firm;
+      if (missing) return send(res, 400, V.requestPage(firm, f, 'Please fill in every field marked with *. If you attached files, attach them again.'));
+      if (b.dme_date < today()) return send(res, 400, V.requestPage(firm, f, 'The exam date is in the past. Please check the date.'));
+      for (const k of ['demand', 'response']) {
+        const file = parsed.files[`${k}_file`];
+        if (file && (file.data.length > FIRM_FILE_MAX || !ALLOWED_EXT.has(fileExt(file.filename)))) return send(res, 400, V.requestPage(firm, f, 'One of the files is too large or not a supported type. Use PDF, Word or a photo, up to 15 MB.'));
+      }
+      b.demand_status = parsed.files.demand_file ? 'Received' : (b.demand_status === "Won't have it" ? b.demand_status : "Don't have it yet");
+      b.response_status = parsed.files.response_file ? 'Received' : (b.response_status === "Won't have it" ? b.response_status : "Don't have it yet");
+      const id = insertBooking(b);
+      for (const k of ['demand', 'response']) saveDoc(id, k, parsed.files[`${k}_file`], FIRM_FILE_MAX, 'firm');
+      return send(res, 200, V.requestThanks(firm, b));
+    }
+  }
 
   if (!validSession(parseCookies(req).ns)) return redirect(res, '/login');
 
@@ -155,19 +238,18 @@ async function handle(req, res) {
   if (p === '/bookings' && m === 'POST') {
     const b = cleanBooking(await readBody(req));
     if (!b.dme_date || !b.client_name || !b.state) return send(res, 400, V.layout('Missing info', '<section class="card"><p>Date, client name and state are required. <a href="javascript:history.back()">Go back</a></p></section>'));
-    const r = db.prepare(`INSERT INTO bookings (dme_date, dme_time, law_firm, requested_by, client_name, client_phone, address, city, state, doctor, demand_status, response_status, client_called, summary_sent, cancelled, notes)
-      VALUES (:dme_date, :dme_time, :law_firm, :requested_by, :client_name, :client_phone, :address, :city, :state, :doctor, :demand_status, :response_status, :client_called, :summary_sent, :cancelled, :notes)`).run(b);
-    return redirect(res, `/bookings/${r.lastInsertRowid}?msg=${encodeURIComponent('Booking saved. Pick a nurse below.')}`);
+    const newId = insertBooking(b);
+    return redirect(res, `/bookings/${newId}?msg=${encodeURIComponent('Booking saved. Pick a nurse below.')}`);
   }
 
-  let mm;
-  if ((mm = p.match(/^\/bookings\/(\d+)(\/(assign|unassign))?$/))) {
+  if ((mm = p.match(/^\/bookings\/(\d+)(\/(assign|unassign|docs))?$/))) {
     const id = Number(mm[1]);
     const b = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(id);
     if (!b) return send(res, 404, V.notFound());
     if (m === 'GET' && !mm[3]) {
       const nurse = b.nurse_id ? db.prepare('SELECT * FROM nurses WHERE id = ?').get(b.nurse_id) : null;
-      return send(res, 200, V.bookingPage(b, nurse, candidates(b), msg));
+      const docs = db.prepare('SELECT * FROM documents WHERE booking_id = ? ORDER BY created_at').all(id);
+      return send(res, 200, V.bookingPage(b, nurse, candidates(b), msg, docs));
     }
     if (m === 'POST' && mm[3] === 'assign') {
       const f = await readBody(req);
@@ -176,6 +258,17 @@ async function handle(req, res) {
       db.prepare('UPDATE bookings SET nurse_id = ?, client_called = 0 WHERE id = ?').run(n.id, id);
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(`${n.name} assigned. Let the client know who their nurse is.`)}`);
     }
+    if (m === 'POST' && mm[3] === 'docs') {
+      let parsed;
+      try { parsed = parseMultipart(await readRaw(req, STAFF_FILE_MAX + MB), req.headers['content-type']); }
+      catch (e) { return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('That file is too large. The limit is 150 MB.')}`); }
+      const kind = DOC_KINDS.includes(parsed.fields.kind) ? parsed.fields.kind : 'other';
+      const saved = saveDoc(id, kind, parsed.files.file, STAFF_FILE_MAX, 'staff');
+      if (!saved) return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('That file type is not supported.')}`);
+      if (kind === 'demand') db.prepare("UPDATE bookings SET demand_status = 'Received' WHERE id = ?").run(id);
+      if (kind === 'response') db.prepare("UPDATE bookings SET response_status = 'Received' WHERE id = ?").run(id);
+      return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(`${saved} uploaded.`)}`);
+    }
     if (m === 'POST' && mm[3] === 'unassign') {
       db.prepare('UPDATE bookings SET nurse_id = NULL, client_called = 0 WHERE id = ?').run(id);
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Nurse removed.')}`);
@@ -183,7 +276,7 @@ async function handle(req, res) {
     if (m === 'POST' && !mm[3]) {
       const c = cleanBooking(await readBody(req));
       if (!c.dme_date || !c.client_name || !c.state) return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Date, client name and state are required.')}`);
-      db.prepare(`UPDATE bookings SET dme_date=:dme_date, dme_time=:dme_time, law_firm=:law_firm, requested_by=:requested_by, client_name=:client_name, client_phone=:client_phone,
+      db.prepare(`UPDATE bookings SET dme_date=:dme_date, dme_time=:dme_time, law_firm=:law_firm, requested_by=:requested_by, requested_email=:requested_email, client_name=:client_name, client_phone=:client_phone,
         address=:address, city=:city, state=:state, doctor=:doctor, demand_status=:demand_status, response_status=:response_status, client_called=:client_called,
         summary_sent=:summary_sent, cancelled=:cancelled, notes=:notes WHERE id=:id`).run({ ...c, id });
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Saved.')}`);
@@ -204,7 +297,8 @@ async function handle(req, res) {
     const id = Number(mm[1]);
     const n = db.prepare('SELECT * FROM nurses WHERE id = ?').get(id);
     if (!n) return send(res, 404, V.notFound());
-    if (m === 'GET') return send(res, 200, V.nurseEditPage(n, msg));
+    const hist = db.prepare(`${BOOKING_SELECT} WHERE b.nurse_id = ? ORDER BY b.dme_date DESC LIMIT 500`).all(id);
+    if (m === 'GET') return send(res, 200, V.nurseEditPage(n, msg, hist));
     if (m === 'POST') {
       const c = cleanNurse(await readBody(req));
       if (!c.name || !c.state) return send(res, 400, V.nurseEditPage({ ...c, id }, 'Name and state are required.'));
@@ -212,6 +306,41 @@ async function handle(req, res) {
         radius_miles=:radius_miles, active=:active, notes=:notes WHERE id=:id`).run({ ...c, id });
       return redirect(res, `/nurses/${id}?msg=Saved.`);
     }
+  }
+
+  // Law firms and their booking links
+  const base = `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host}`;
+  if (p === '/firms' && m === 'GET') return send(res, 200, V.firmsPage(db.prepare('SELECT * FROM firms WHERE active = 1 OR is_general = 0 ORDER BY is_general DESC, name').all(), base));
+  if (p === '/firms/new' && m === 'GET') return send(res, 200, V.firmEditPage({}));
+  if (p === '/firms' && m === 'POST') {
+    const f = cleanFirm(await readBody(req));
+    if (!f.name) return send(res, 400, V.firmEditPage(f, 'Firm name is required.'));
+    db.prepare('INSERT INTO firms (name, contact_name, email, phone, token) VALUES (:name, :contact_name, :email, :phone, :token)').run({ ...f, token: db.newToken() });
+    return redirect(res, '/firms');
+  }
+  if ((mm = p.match(/^\/firms\/(\d+)$/))) {
+    const id = Number(mm[1]);
+    const f = db.prepare('SELECT * FROM firms WHERE id = ? AND is_general = 0').get(id);
+    if (!f) return send(res, 404, V.notFound());
+    const hist = db.prepare(`${BOOKING_SELECT} WHERE b.firm_id = ? OR (b.firm_id IS NULL AND lower(b.law_firm) = lower(?)) ORDER BY b.dme_date DESC LIMIT 500`).all(id, f.name);
+    if (m === 'GET') return send(res, 200, V.firmEditPage(f, msg, hist));
+    if (m === 'POST') {
+      const body = await readBody(req);
+      const c = cleanFirm(body);
+      if (!c.name) return send(res, 400, V.firmEditPage({ ...c, id }, 'Firm name is required.', hist));
+      db.prepare('UPDATE firms SET name=:name, contact_name=:contact_name, email=:email, phone=:phone, active=:active WHERE id=:id').run({ ...c, active: body.active ? 1 : 0, id });
+      return redirect(res, `/firms/${id}?msg=Saved.`);
+    }
+  }
+
+  // Document download (signed-in staff only)
+  if ((mm = p.match(/^\/docs\/(\d+)$/)) && m === 'GET') {
+    const d = db.prepare('SELECT * FROM documents WHERE id = ?').get(Number(mm[1]));
+    const file = d && path.join(db.DOCS_DIR, path.basename(d.stored));
+    if (!d || !fs.existsSync(file)) return send(res, 404, V.notFound());
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': fs.statSync(file).size, 'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': `attachment; filename="${d.filename.replace(/"/g, '')}"` });
+    return fs.createReadStream(file).pipe(res);
   }
 
   // CSV export (to paste into the hub sheet)

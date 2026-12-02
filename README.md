@@ -8,6 +8,9 @@ A simple web app for Nutris DME bookings: take a request, pick a nurse in priori
 - **Bookings:** add and edit DME requests with the same checklist as ServiceM8. Each document has a status: Received, Don't have it, Don't have it yet or Won't have it.
 - **Assigning a nurse:** each booking lists that state's active nurses in order. Anyone below their promised weekly appointments comes first, then everyone else by priority. Use Text or Call to reach them from your phone, then tap Assign.
 - **Nurses:** roster with state, priority, promised appointments per week and travel radius.
+- **Law firm booking links:** each firm gets its own link to a short booking form (no login). They enter the client and exam details and attach the demand and response letters. The request appears on Today as a new request.
+- **Documents:** each booking stores its files on the data disk: letters, the nurse's summary, the exam audio. Only signed-in staff can download them.
+- **History:** each law firm's page lists its clients and appointments, and each nurse's page lists their exams.
 - **CSV download:** exports every booking with the same columns as the Bookings 2026 tab in the hub sheet.
 - **One team password** guards the app.
 
@@ -41,4 +44,4 @@ Open http://localhost:3000. The password is `nutris`.
 
 - Automatic nurse texts with accept/decline links, using Twilio.
 - Automatic reminders, plus a separate login for each staff member.
-- A portal for law firms to submit requests and upload documents.
+- Individual logins so nurses and law firms can see their own history and upload files themselves.
