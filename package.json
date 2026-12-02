@@ -1,0 +1,13 @@
+{
+  "name": "nutris-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Nutris DME bookings, nurse roster and dispatch",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --no-warnings server.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

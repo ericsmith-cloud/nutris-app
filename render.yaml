@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: nutris-app
+    runtime: node
+    plan: starter
+    buildCommand: echo "no build step"
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22.13.0"
+      - key: DATA_DIR
+        value: /var/data
+      - key: APP_TZ
+        value: America/Los_Angeles
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: APP_PASSWORD
+        sync: false
+    disk:
+      name: nutris-data
+      mountPath: /var/data
+      sizeGB: 1
