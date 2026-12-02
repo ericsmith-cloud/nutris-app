@@ -203,3 +203,16 @@ table.sheet.office td.clipw { max-width: 190px; overflow: hidden; text-overflow:
 .ubtn { background: #D93025; width: 100%; text-align: center; }
 @media (max-width: 1100px) { .urow { grid-template-columns: 100px 1fr; } .uboxes { grid-column: 1 / -1; } .uact { grid-column: 1 / -1; text-align: left; } .ubtn { width: auto; } }
 @media (max-width: 640px) { .uboxes { grid-template-columns: repeat(2, 1fr); } }
+
+/* ---------- nurse notes ---------- */
+.badge { display:inline-block; min-width: 18px; padding: 0 6px; border-radius: 9px; background: #D93025; color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; vertical-align: 1px; }
+.thread { display:flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.note { max-width: 85%; padding: 8px 12px; border-radius: 10px; }
+.note.mine { align-self: flex-end; background: var(--bluebg); } .note.theirs { align-self: flex-start; background: #F1F3F4; }
+.note .nmeta { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+.noteform { display:flex; flex-direction: column; gap: 8px; align-items: flex-start; } .noteform textarea { width: 100%; box-sizing: border-box; }
+.nrow { display:block; padding: 10px 6px; border-top: 1px solid var(--line); text-decoration: none; color: inherit; }
+.nrow:first-of-type { border-top: 0; } .nrow:hover { background: #F8FAFC; }
+.nrow .nmeta { font-size: 13px; color: var(--muted); } .nrow .nbody { margin-top: 2px; }
+.nrow.unread { background: #FFFBEA; } .nrow.unread .nbody { font-weight: 600; }
+.notescard { border-left: 5px solid var(--blue); } .from-office { color: var(--teal); font-weight: 600; }

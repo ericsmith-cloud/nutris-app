@@ -122,6 +122,7 @@ function redirect(res, to, headers = {}) {
 
 // ---------- data helpers ----------
 const BOOKING_SELECT = `SELECT b.*, n.name AS nurse_name FROM bookings b LEFT JOIN nurses n ON n.id = b.nurse_id`;
+const NOTE_SELECT = `SELECT x.*, b.client_name, b.dme_date, n.name AS nurse_name FROM exam_notes x JOIN bookings b ON b.id = x.booking_id LEFT JOIN nurses n ON n.id = x.nurse_id`;
 
 function cleanBooking(f) {
   const state = STATES.includes(f.state) ? f.state : null;
@@ -218,6 +219,7 @@ function csvCell(v) {
 
 // ---------- routes ----------
 async function handle(req, res) {
+  V.setUnread(0);
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   const m = req.method;
@@ -316,11 +318,26 @@ async function handle(req, res) {
       const rows = db.prepare(`${BOOKING_SELECT} WHERE b.nurse_id = ? AND b.dme_date < ? ORDER BY b.dme_date DESC, b.dme_time DESC LIMIT 1000`).all(nurse.id, td);
       return send(res, 200, NV.historyPage(nurse, rows));
     }
-    if ((mm = p.match(/^\/nurse\/b\/(\d+)(\/(called|upload))?$/))) {
+    if (p === '/nurse/notes' && m === 'GET') {
+      const rows = db.prepare(`SELECT x.*, b.client_name, b.dme_date FROM exam_notes x JOIN bookings b ON b.id = x.booking_id
+        WHERE b.nurse_id = ? ORDER BY x.created_at DESC LIMIT 300`).all(nurse.id);
+      return send(res, 200, NV.notesPage(nurse, rows, nmsg));
+    }
+    if ((mm = p.match(/^\/nurse\/b\/(\d+)(\/(called|upload|note))?$/))) {
       const id = Number(mm[1]);
       const b = db.prepare(`${BOOKING_SELECT} WHERE b.id = ? AND b.nurse_id = ?`).get(id, nurse.id);
       if (!b) return send(res, 404, NV.linkExpired());
-      if (m === 'GET' && !mm[3]) return send(res, 200, NV.examPage(nurse, b, db.prepare('SELECT * FROM documents WHERE booking_id = ? ORDER BY created_at').all(id), nmsg));
+      if (m === 'GET' && !mm[3]) {
+        const docs = db.prepare('SELECT * FROM documents WHERE booking_id = ? ORDER BY created_at').all(id);
+        const notes = db.prepare('SELECT * FROM exam_notes WHERE booking_id = ? ORDER BY created_at').all(id);
+        return send(res, 200, NV.examPage(nurse, b, docs, nmsg, notes));
+      }
+      if (m === 'POST' && mm[3] === 'note') {
+        const f = await readBody(req);
+        const body = String(f.body || '').trim().slice(0, 4000);
+        if (body) db.prepare("INSERT INTO exam_notes (booking_id, nurse_id, author, body) VALUES (?, ?, 'nurse', ?)").run(id, nurse.id, body);
+        return redirect(res, `/nurse/b/${id}?msg=${encodeURIComponent('Note sent to Nutris.')}#notes`);
+      }
       if (m === 'POST' && mm[3] === 'called' && !b.cancelled) {
         db.prepare("UPDATE bookings SET client_called = 1, client_called_at = datetime('now') WHERE id = ?").run(id);
         return redirect(res, `/nurse/b/${id}?msg=${encodeURIComponent('Marked as called. The office can see it.')}`);
@@ -364,6 +381,7 @@ async function handle(req, res) {
   }
   if (sess.role !== 's') return redirect(res, '/login');
   if (isNurseArea) return redirect(res, '/');
+  V.setUnread(db.prepare("SELECT COUNT(*) c FROM exam_notes WHERE author = 'nurse' AND read_at IS NULL").get().c);
 
   const msg = url.searchParams.get('msg') || '';
   const t = today();
@@ -376,6 +394,7 @@ async function handle(req, res) {
       prepCalls: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? AND b.nurse_id IS NOT NULL AND b.client_called = 0 ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 2)),
       missingDocs: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND (b.demand_status IN (?, ?) OR b.response_status IN (?, ?)) ORDER BY b.dme_date`).all(t, ...MISSING, ...MISSING),
       upcoming: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 6)),
+      newNotes: db.prepare(NOTE_SELECT + " WHERE x.author = 'nurse' AND x.read_at IS NULL ORDER BY x.created_at DESC LIMIT 50").all(),
       urgent: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? AND (b.nurse_id IS NULL OR b.client_called = 0 OR b.demand_status IN (?, ?) OR b.response_status IN (?, ?))
         ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 2), ...MISSING, ...MISSING),
     };
@@ -401,6 +420,18 @@ async function handle(req, res) {
     return redirect(res, `/bookings/${newId}?msg=${encodeURIComponent('Booking saved. Pick a nurse below.')}`);
   }
 
+  if ((mm = p.match(/^\/bookings\/(\d+)\/note$/)) && m === 'POST') {
+    const id = Number(mm[1]);
+    const b = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+    const f = await readBody(req);
+    const body = String(f.body || '').trim().slice(0, 4000);
+    if (b && body) db.prepare("INSERT INTO exam_notes (booking_id, nurse_id, author, body) VALUES (?, ?, 'office', ?)").run(id, b.nurse_id, body);
+    return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Reply sent. The nurse sees it in her app.')}#notes`);
+  }
+  if (p === '/notes' && m === 'GET') {
+    const rows = db.prepare(NOTE_SELECT + " WHERE x.author = 'nurse' ORDER BY (x.read_at IS NULL) DESC, x.created_at DESC LIMIT 300").all();
+    return send(res, 200, V.notesPage(rows));
+  }
   if ((mm = p.match(/^\/bookings\/(\d+)\/called$/)) && m === 'POST') {
     db.prepare("UPDATE bookings SET client_called = 1, client_called_at = datetime('now') WHERE id = ?").run(Number(mm[1]));
     return redirect(res, `/?msg=${encodeURIComponent('Prep call marked done.')}`);
@@ -412,7 +443,10 @@ async function handle(req, res) {
     if (m === 'GET' && !mm[3]) {
       const nurse = b.nurse_id ? db.prepare('SELECT * FROM nurses WHERE id = ?').get(b.nurse_id) : null;
       const docs = db.prepare('SELECT * FROM documents WHERE booking_id = ? ORDER BY created_at').all(id);
-      return send(res, 200, V.bookingPage(b, nurse, candidates(b), msg, docs));
+      const notes = db.prepare(NOTE_SELECT + ' WHERE x.booking_id = ? ORDER BY x.created_at').all(id);
+      db.prepare("UPDATE exam_notes SET read_at = datetime('now') WHERE booking_id = ? AND author = 'nurse' AND read_at IS NULL").run(id);
+      V.setUnread(db.prepare("SELECT COUNT(*) c FROM exam_notes WHERE author = 'nurse' AND read_at IS NULL").get().c);
+      return send(res, 200, V.bookingPage(b, nurse, candidates(b), msg, docs, notes));
     }
     if (m === 'POST' && mm[3] === 'assign') {
       const f = await readBody(req);
