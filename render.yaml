@@ -19,6 +19,8 @@ services:
         generateValue: true
       - key: APP_PASSWORD
         sync: false
+      - key: OFFICE_EMAIL
+        value: WeDoDMEs@gmail.com
     disk:
       name: nutris-data
       mountPath: /var/data
