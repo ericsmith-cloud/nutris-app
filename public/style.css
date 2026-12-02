@@ -96,3 +96,7 @@ textarea.paste { width: 100%; font-family: ui-monospace, Menlo, Consolas, monosp
 .grid-table th { text-align: left; color: var(--muted); font-size: 12px; font-weight: 600; padding: 6px 8px; border-bottom: 2px solid var(--line); white-space: nowrap; }
 .grid-table td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .grid-table tr.bad td { background: var(--badbg); } .grid-table tr.skip td { color: var(--muted); }
+.lang { display:inline !important; color: var(--warn) !important; font-weight: 600; }
+details.more summary { cursor:pointer; color: var(--teal); font-weight: 600; padding: 10px 4px; border-top: 1px solid var(--line); list-style: none; }
+details.more summary::-webkit-details-marker { display:none; }
+details.more[open] summary { color: var(--muted); }

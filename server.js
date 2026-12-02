@@ -8,7 +8,7 @@ const db = require('./lib/db');
 const V = require('./lib/views');
 const { STATES, DOC_STATUSES, MISSING, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
 const { readRaw, parseMultipart } = require('./lib/multipart');
-const { readNurses, readFirms } = require('./lib/importer');
+const { readNurses, readFirms, readBookings } = require('./lib/importer');
 
 const MB = 1024 * 1024;
 const FIRM_FILE_MAX = 15 * MB;      // per file on the public form
@@ -109,6 +109,13 @@ function cleanBooking(f) {
     summary_sent: f.summary_sent ? 1 : 0,
     cancelled: f.cancelled ? 1 : 0,
     notes: f.notes?.trim() || null,
+    date_received: /^\d{4}-\d{2}-\d{2}$/.test(f.date_received || '') ? f.date_received : null,
+    language: f.language?.trim() || null,
+    fee: f.fee?.trim() || null,
+    missing_info: f.missing_info?.trim() || null,
+    invoice_approved: f.invoice_approved ? 1 : 0,
+    report_received: f.report_received ? 1 : 0,
+    invoice_number: f.invoice_number?.trim() || null,
   };
 }
 
@@ -140,7 +147,8 @@ function candidates(b) {
 }
 
 const BOOKING_COLS = ['dme_date', 'dme_time', 'law_firm', 'requested_by', 'requested_email', 'client_name', 'client_phone', 'address', 'city', 'state', 'doctor',
-  'demand_status', 'response_status', 'client_called', 'summary_sent', 'cancelled', 'notes', 'firm_id', 'source'];
+  'demand_status', 'response_status', 'client_called', 'summary_sent', 'cancelled', 'notes', 'firm_id', 'source',
+  'date_received', 'language', 'fee', 'missing_info', 'invoice_approved', 'report_received', 'invoice_number', 'nurse_id'];
 function insertBooking(b) {
   const row = Object.fromEntries(BOOKING_COLS.map((c) => [c, b[c] ?? null]));
   row.source = b.source || 'staff';
@@ -199,6 +207,7 @@ async function handle(req, res) {
       b.law_firm = firm.is_general ? b.law_firm : firm.name;
       b.firm_id = firm.is_general ? null : firm.id;
       b.source = 'form';
+      b.date_received = today();
       b.client_called = 0; b.summary_sent = 0; b.cancelled = 0;
       const missing = !b.dme_date || !b.dme_time || !b.client_name || !b.client_phone || !b.address || !b.city || !b.state || !b.requested_by || !b.requested_email || !b.law_firm;
       if (missing) return send(res, 400, V.requestPage(firm, f, 'Please fill in every field marked with *. If you attached files, attach them again.'));
@@ -240,11 +249,12 @@ async function handle(req, res) {
       : show === 'past'
         ? db.prepare(`${BOOKING_SELECT} WHERE b.dme_date < ? ORDER BY b.dme_date DESC LIMIT 500`).all(t)
         : db.prepare(`${BOOKING_SELECT} ORDER BY b.dme_date DESC LIMIT 1000`).all();
-    return send(res, 200, V.bookingsPage(rows, show));
+    return send(res, 200, V.bookingsPage(rows, show, msg));
   }
   if (p === '/bookings/new' && m === 'GET') return send(res, 200, V.newBookingPage());
   if (p === '/bookings' && m === 'POST') {
     const b = cleanBooking(await readBody(req));
+    b.date_received = b.date_received || today();
     if (!b.dme_date || !b.client_name || !b.state) return send(res, 400, V.layout('Missing info', '<section class="card"><p>Date, client name and state are required. <a href="javascript:history.back()">Go back</a></p></section>'));
     const newId = insertBooking(b);
     return redirect(res, `/bookings/${newId}?msg=${encodeURIComponent('Booking saved. Pick a nurse below.')}`);
@@ -286,7 +296,8 @@ async function handle(req, res) {
       if (!c.dme_date || !c.client_name || !c.state) return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Date, client name and state are required.')}`);
       db.prepare(`UPDATE bookings SET dme_date=:dme_date, dme_time=:dme_time, law_firm=:law_firm, requested_by=:requested_by, requested_email=:requested_email, client_name=:client_name, client_phone=:client_phone,
         address=:address, city=:city, state=:state, doctor=:doctor, demand_status=:demand_status, response_status=:response_status, client_called=:client_called,
-        summary_sent=:summary_sent, cancelled=:cancelled, notes=:notes WHERE id=:id`).run({ ...c, id });
+        summary_sent=:summary_sent, cancelled=:cancelled, notes=:notes, date_received=:date_received, language=:language, fee=:fee, missing_info=:missing_info,
+        invoice_approved=:invoice_approved, report_received=:report_received, invoice_number=:invoice_number WHERE id=:id`).run({ ...c, id });
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Saved.')}`);
     }
   }
@@ -376,6 +387,55 @@ async function handle(req, res) {
     }
   }
 
+  // Paste-in import of bookings from the office spreadsheet. Creates missing law firms and nurses.
+  if (p === '/import/bookings') {
+    if (m === 'GET') return send(res, 200, V.bookingImportPage('', Number(t.slice(0, 4))));
+    if (m === 'POST') {
+      const f = await readBody(req, 8e6);
+      const text = f.data || '';
+      const year = /^\d{4}$/.test(f.year || '') ? Number(f.year) : Number(t.slice(0, 4));
+      const parsed = readBookings(text, year);
+      const firmByName = new Map(db.prepare('SELECT id, name FROM firms WHERE is_general = 0').all().map((x) => [x.name.toLowerCase(), x.id]));
+      const nurseByName = new Map(db.prepare('SELECT id, name FROM nurses').all().map((x) => [x.name.toLowerCase(), x.id]));
+      const seen = new Set();
+      parsed.items.forEach((i) => {
+        if (i.problem) return;
+        const key = `${i.client_name.toLowerCase()}|${i.dme_date}|${i.dme_time || ''}`;
+        i.duplicate = seen.has(key) || !!db.prepare('SELECT 1 FROM bookings WHERE lower(client_name) = ? AND dme_date = ? AND IFNULL(dme_time, \'\') = ?').get(i.client_name.toLowerCase(), i.dme_date, i.dme_time || '');
+        seen.add(key);
+      });
+      const good = parsed.items.filter((i) => !i.problem && !i.duplicate);
+      const newFirms = [...new Set(good.map((i) => i.law_firm).filter((n) => n && !firmByName.has(n.toLowerCase())))];
+      const newNurses = [...new Set(good.map((i) => i.nurse).filter((n) => n && !nurseByName.has(n.toLowerCase())))];
+      if (f.step !== 'import') return send(res, 200, V.bookingImportPage(text, year, { ...parsed, newFirms, newNurses }));
+
+      // Most common contact and email per firm; most common state per nurse.
+      const top = (arr) => { const c = {}; arr.filter(Boolean).forEach((v) => (c[v] = (c[v] || 0) + 1)); return Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0] || null; };
+      db.exec('BEGIN');
+      try {
+        for (const name of newFirms) {
+          const rows = good.filter((i) => i.law_firm === name);
+          // Keep each contact with their own email: pick the most common contact+email pair.
+          const pair = top(rows.filter((i) => i.requested_by || i.requested_email).map((i) => JSON.stringify([i.requested_by || null, i.requested_email || null])));
+          const [contact, email] = pair ? JSON.parse(pair) : [null, null];
+          const r = db.prepare('INSERT INTO firms (name, contact_name, email, token) VALUES (?, ?, ?, ?)').run(name, contact, email, db.newToken());
+          firmByName.set(name.toLowerCase(), Number(r.lastInsertRowid));
+        }
+        for (const name of newNurses) {
+          const st = top(good.filter((i) => i.nurse === name).map((i) => i.state)) || 'CA';
+          const r = db.prepare('INSERT INTO nurses (name, state, priority, weekly_promise, active, notes) VALUES (?, ?, 99, 0, 1, ?)').run(name, st, 'Added from the bookings spreadsheet. Add phone and priority.');
+          nurseByName.set(name.toLowerCase(), Number(r.lastInsertRowid));
+        }
+        for (const i of good) {
+          insertBooking({ ...i, firm_id: i.law_firm ? firmByName.get(i.law_firm.toLowerCase()) : null, nurse_id: i.nurse ? nurseByName.get(i.nurse.toLowerCase()) : null,
+            client_called: i.dme_date < t ? 1 : 0, summary_sent: i.report_received, source: 'import' });
+        }
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      return redirect(res, `/bookings?show=all&msg=${encodeURIComponent(`${good.length} bookings added, with ${newFirms.length} new law firms and ${newNurses.length} new nurses.`)}`);
+    }
+  }
+
   // Document download (signed-in staff only)
   if ((mm = p.match(/^\/docs\/(\d+)$/)) && m === 'GET') {
     const d = db.prepare('SELECT * FROM documents WHERE id = ?').get(Number(mm[1]));
@@ -391,9 +451,11 @@ async function handle(req, res) {
     const rows = db.prepare(`${BOOKING_SELECT} ORDER BY b.dme_date`).all();
     const cols = [['dme_date', 'DME date'], ['dme_time', 'DME time'], ['law_firm', 'Law firm'], ['requested_by', 'Requested by'], ['client_name', 'Client name'],
       ['client_phone', 'Client phone'], ['address', 'Location address'], ['city', 'City'], ['state', 'State'], ['doctor', 'Doctor'], ['nurse_name', 'Nurse assigned'],
-      ['demand_status', 'Demand letter'], ['response_status', 'Response letter'], ['client_called', 'Client called'], ['summary_sent', 'Summary sent'], ['notes', 'Notes']];
+      ['demand_status', 'Demand letter'], ['response_status', 'Response letter'], ['client_called', 'Client called'], ['summary_sent', 'Summary sent'], ['notes', 'Notes'],
+      ['date_received', 'Date received'], ['language', 'Language'], ['fee', 'Fee'], ['missing_info', 'Missing info'], ['cancelled', 'Cancelled'],
+      ['invoice_approved', 'Invoice approved'], ['report_received', 'Report & audio received'], ['invoice_number', 'Invoice #']];
     const lines = [cols.map((c) => c[1]).join(',')].concat(rows.map((r) => cols.map(([k]) => csvCell(
-      k === 'client_called' || k === 'summary_sent' ? (r[k] ? 'TRUE' : 'FALSE') : r[k])).join(',')));
+      ['client_called', 'summary_sent', 'cancelled', 'invoice_approved', 'report_received'].includes(k) ? (r[k] ? 'TRUE' : 'FALSE') : r[k])).join(',')));
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="nutris-bookings-${t}.csv"` });
     return res.end(lines.join('\n'));
   }
