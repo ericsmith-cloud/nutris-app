@@ -216,3 +216,34 @@ table.sheet.office td.clipw { max-width: 190px; overflow: hidden; text-overflow:
 .nrow .nmeta { font-size: 13px; color: var(--muted); } .nrow .nbody { margin-top: 2px; }
 .nrow.unread { background: #FFFBEA; } .nrow.unread .nbody { font-weight: 600; }
 .notescard { border-left: 5px solid var(--blue); } .from-office { color: var(--teal); font-weight: 600; }
+
+/* ---------- month calendar ---------- */
+.calcard { padding: 14px; }
+.calhead { display:flex; flex-wrap: wrap; align-items:center; gap: 12px; margin-bottom: 10px; }
+.calhead h2 { margin: 0; font-size: 20px; } .calnav { display:flex; gap: 4px; } .calnav .btn { min-width: 36px; text-align:center; }
+.calfilter { margin-left: auto; display:flex; gap: 6px; } .calfilter select { padding: 6px 8px; font-size: 14px; }
+.calgrid { display:grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+.cdow { padding: 6px 8px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: #FAFBFC; }
+.cday { min-height: 118px; padding: 4px 5px 6px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: #fff; display:flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cday.wkend { background: #FBFCFD; } .cday.other { background: #F6F7F9; } .cday.other .cnum span, .cday.other .cev { opacity: .55; }
+.cnum { display:flex; justify-content: space-between; align-items:center; text-decoration:none; color: var(--text); font-size: 13px; font-weight: 600; padding: 1px 2px; border-radius: 6px; }
+.cnum:hover { background: var(--bluebg); }
+.cnum span { width: 24px; height: 24px; display:inline-flex; align-items:center; justify-content:center; border-radius: 50%; }
+.cday.today .cnum span { background: var(--blue); color: #04222F; font-weight: 800; }
+.cnum em { font-style: normal; font-size: 11px; font-weight: 700; color: var(--muted); background: var(--bg); border-radius: 8px; padding: 0 6px; }
+.cevents { display:flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cev { display:block; font-size: 12px; line-height: 1.35; padding: 1px 6px; border-radius: 5px; text-decoration:none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: var(--infobg); color: var(--info); border-left: 3px solid var(--info); }
+.cev b { font-weight: 700; }
+.cev.bad { background: #FCE8E6; color: #A50E0E; border-left-color: #D93025; } .cev.new { background: #DDF4FD; color: #005F85; border-left-color: #00AFEF; }
+.cev.warn { background: #FEF3E0; color: #8A4B00; border-left-color: #F29900; } .cev.ok { background: var(--okbg); color: var(--ok); border-left-color: #1E8E3E; }
+.cev.muted { background: #F1F3F4; color: #80868B; border-left-color: #BDC1C6; } .cev.cx { text-decoration: line-through; }
+.cev:hover { filter: brightness(.96); }
+.cmore { font-size: 12px; color: var(--teal); text-decoration:none; padding-left: 4px; font-weight: 600; }
+.callegend { display:flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; } .callegend .cev { display:inline-block; }
+.dayhead { display:flex; align-items:center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; } .dayhead h2 { margin: 0 6px; }
+@media (max-width: 760px) {
+  .cday { min-height: 56px; padding: 3px; } .cevents, .cmore { display: none; }
+  .cnum { flex-direction: column; gap: 2px; } .cnum em { background: var(--blue); color: #04222F; }
+  .calfilter { margin-left: 0; width: 100%; } .calfilter select { flex: 1; }
+}

@@ -398,12 +398,26 @@ async function handle(req, res) {
       urgent: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? AND (b.nurse_id IS NULL OR b.client_called = 0 OR b.demand_status IN (?, ?) OR b.response_status IN (?, ?))
         ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 2), ...MISSING, ...MISSING),
     };
+    // Month calendar: ?m=YYYY-MM, optional nurse and state filters.
+    const month = /^\d{4}-\d{2}$/.test(url.searchParams.get('m') || '') ? url.searchParams.get('m') : t.slice(0, 7);
+    const from = addDays(`${month}-01`, -7);
+    const to = addDays(`${month}-01`, 45);
+    const fNurse = url.searchParams.get('nurse') || '';
+    const fState = STATES.includes(url.searchParams.get('state')) ? url.searchParams.get('state') : '';
+    let calRows = db.prepare(`${BOOKING_SELECT} WHERE b.dme_date BETWEEN ? AND ? ORDER BY b.dme_date, b.dme_time`).all(from, to);
+    if (fNurse) calRows = calRows.filter((b) => b.nurse_name === fNurse);
+    if (fState) calRows = calRows.filter((b) => b.state === fState);
+    data.cal = { month, rows: calRows, filters: { nurse: fNurse, state: fState,
+      nurses: db.prepare('SELECT DISTINCT name FROM nurses WHERE active = 1 ORDER BY name').all().map((r) => r.name),
+      states: db.prepare('SELECT DISTINCT state FROM bookings ORDER BY state').all().map((r) => r.state) } };
     return send(res, 200, V.todayPage(data, msg));
   }
 
   // Bookings list
   if (p === '/bookings' && m === 'GET') {
     const show = ['upcoming', 'past', 'all'].includes(url.searchParams.get('show')) ? url.searchParams.get('show') : 'upcoming';
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('date') || '') ? url.searchParams.get('date') : '';
+    if (date) return send(res, 200, V.bookingsPage(db.prepare(`${BOOKING_SELECT} WHERE b.dme_date = ? ORDER BY b.dme_time`).all(date), 'all', msg, date));
     const rows = show === 'upcoming'
       ? db.prepare(`${BOOKING_SELECT} WHERE b.dme_date >= ? ORDER BY b.dme_date, b.dme_time`).all(t)
       : show === 'past'
