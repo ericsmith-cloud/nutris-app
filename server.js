@@ -6,6 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const db = require('./lib/db');
 const V = require('./lib/views');
+const NV = require('./lib/nurseviews');
 const { STATES, DOC_STATUSES, MISSING, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
 const { readRaw, parseMultipart } = require('./lib/multipart');
 const { readNurses, readFirms, readBookings } = require('./lib/importer');
@@ -56,18 +57,52 @@ STATIC['/apple-touch-icon-precomposed.png'] = STATIC['/apple-touch-icon.png'];
 
 // ---------- sessions (signed cookie) ----------
 function sign(v) { return crypto.createHmac('sha256', SECRET).update(v).digest('hex'); }
-function makeSession() {
-  const exp = String(Date.now() + SESSION_DAYS * 86400000);
-  return `${exp}.${sign(exp)}`;
+// Cookie = role.nurseId.version.expiry.signature. Role "s" is office staff, "n" is a nurse.
+function makeSession(role = 's', nurseId = 0, ver = 0) {
+  const payload = `${role}.${nurseId}.${ver}.${Date.now() + SESSION_DAYS * 86400000}`;
+  return `${payload}.${sign(payload)}`;
 }
-function validSession(tok) {
-  if (!tok) return false;
-  const [exp, sig] = tok.split('.');
-  if (!exp || !sig) return false;
-  const good = sign(exp);
-  if (sig.length !== good.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(good))) return false;
-  return Number(exp) > Date.now();
+function readSession(tok) {
+  if (!tok) return null;
+  const parts = tok.split('.');
+  if (parts.length !== 5) return null;
+  const payload = parts.slice(0, 4).join('.');
+  const good = sign(payload);
+  if (parts[4].length !== good.length || !crypto.timingSafeEqual(Buffer.from(parts[4]), Buffer.from(good))) return null;
+  if (Number(parts[3]) < Date.now()) return null;
+  return { role: parts[0], nurseId: Number(parts[1]), ver: Number(parts[2]) };
 }
+function sessionCookie(value) {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  return `ns=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}${secure}`;
+}
+
+// Nurse passwords: scrypt with a random salt.
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return `${salt}:${crypto.scryptSync(String(pw), salt, 64).toString('hex')}`;
+}
+function checkPassword(pw, stored) {
+  if (!stored || !stored.includes(':')) return false;
+  const [salt, hash] = stored.split(':');
+  const a = crypto.scryptSync(String(pw), salt, 64);
+  const b = Buffer.from(hash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+const sha = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
+
+// Slow down password guessing: 10 failed tries per address or email per 15 minutes.
+const fails = new Map();
+function tooManyFails(keys) {
+  const now = Date.now();
+  return keys.some((k) => (fails.get(k) || []).filter((t) => now - t < 900000).length >= 10);
+}
+function noteFail(keys) {
+  const now = Date.now();
+  keys.forEach((k) => fails.set(k, [...(fails.get(k) || []).filter((t) => now - t < 900000), now]));
+  if (fails.size > 5000) fails.clear();
+}
+
 function passwordOk(p) {
   if (!PASSWORD) return false;
   const a = crypto.createHash('sha256').update(String(p)).digest();
@@ -116,6 +151,11 @@ function cleanBooking(f) {
     invoice_approved: f.invoice_approved ? 1 : 0,
     report_received: f.report_received ? 1 : 0,
     invoice_number: f.invoice_number?.trim() || null,
+    client_email: EMAIL_RE.test((f.client_email || '').trim()) ? f.client_email.trim() : null,
+    nurse_notes: f.nurse_notes?.trim() || null,
+    folder_sent: f.folder_sent ? 1 : 0,
+    marked_complete: f.marked_complete ? 1 : 0,
+    nurse_paid: f.nurse_paid ? 1 : 0,
   };
 }
 
@@ -124,6 +164,7 @@ function cleanNurse(f) {
   return {
     name: f.name?.trim() || null,
     phone: f.phone?.trim() || null,
+    email: EMAIL_RE.test((f.email || '').trim()) ? f.email.trim().toLowerCase() : null,
     state: STATES.includes(f.state) ? f.state : null,
     city: f.city?.trim() || null,
     priority: int(f.priority, 99),
@@ -148,7 +189,7 @@ function candidates(b) {
 
 const BOOKING_COLS = ['dme_date', 'dme_time', 'law_firm', 'requested_by', 'requested_email', 'client_name', 'client_phone', 'address', 'city', 'state', 'doctor',
   'demand_status', 'response_status', 'client_called', 'summary_sent', 'cancelled', 'notes', 'firm_id', 'source',
-  'date_received', 'language', 'fee', 'missing_info', 'invoice_approved', 'report_received', 'invoice_number', 'nurse_id'];
+  'date_received', 'language', 'fee', 'missing_info', 'invoice_approved', 'report_received', 'invoice_number', 'nurse_id', 'client_email', 'nurse_notes', 'folder_sent', 'marked_complete', 'nurse_paid'];
 function insertBooking(b) {
   const row = Object.fromEntries(BOOKING_COLS.map((c) => [c, b[c] ?? null]));
   row.source = b.source || 'staff';
@@ -183,9 +224,10 @@ async function handle(req, res) {
   if (p === '/login' && m === 'GET') return send(res, 200, V.loginPage(PASSWORD ? '' : 'APP_PASSWORD is not set on the server.'));
   if (p === '/login' && m === 'POST') {
     const f = await readBody(req);
-    if (!passwordOk(f.password)) return send(res, 401, V.loginPage('Wrong password.'));
-    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-    return redirect(res, '/', { 'Set-Cookie': `ns=${makeSession()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}${secure}` });
+    const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    if (tooManyFails(['staff:' + ip])) return send(res, 429, V.loginPage('Too many tries. Wait 15 minutes and try again.'));
+    if (!passwordOk(f.password)) { noteFail(['staff:' + ip]); return send(res, 401, V.loginPage('Wrong password.')); }
+    return redirect(res, '/', { 'Set-Cookie': sessionCookie(makeSession('s')) });
   }
   if (p === '/logout') return redirect(res, '/login', { 'Set-Cookie': 'ns=; HttpOnly; Path=/; Max-Age=0' });
 
@@ -224,7 +266,84 @@ async function handle(req, res) {
     }
   }
 
-  if (!validSession(parseCookies(req).ns)) return redirect(res, '/login');
+  // ---------- nurse accounts ----------
+  if (p === '/nurse/login' && m === 'GET') return send(res, 200, NV.loginPage(''));
+  if (p === '/nurse/login' && m === 'POST') {
+    const f = await readBody(req);
+    const email = String(f.email || '').trim().toLowerCase();
+    const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    const keys = ['nurse:' + ip, 'email:' + email];
+    if (tooManyFails(keys)) return send(res, 429, NV.loginPage('Too many tries. Wait 15 minutes, or call the office for a new link.', email));
+    const n = db.prepare('SELECT * FROM nurses WHERE lower(email) = ? AND active = 1 AND password_hash IS NOT NULL').get(email);
+    if (!n || !checkPassword(f.password, n.password_hash)) { noteFail(keys); return send(res, 401, NV.loginPage('That email and password do not match.', email)); }
+    db.prepare("UPDATE nurses SET last_login = datetime('now') WHERE id = ?").run(n.id);
+    return redirect(res, '/nurse', { 'Set-Cookie': sessionCookie(makeSession('n', n.id, n.session_version)) });
+  }
+  if ((mm = p.match(/^\/nurse\/invite\/([A-Za-z0-9_-]{20,64})$/))) {
+    const n = db.prepare("SELECT * FROM nurses WHERE invite_token = ? AND invite_expires > ? AND active = 1").get(sha(mm[1]), new Date().toISOString());
+    if (!n) return send(res, 404, NV.linkExpired());
+    if (m === 'GET') return send(res, 200, NV.invitePage(n));
+    if (m === 'POST') {
+      const f = await readBody(req);
+      if (String(f.password || '').length < 8) return send(res, 400, NV.invitePage(n, 'Use at least 8 characters.'));
+      if (f.password !== f.password2) return send(res, 400, NV.invitePage(n, 'The two passwords do not match.'));
+      const ver = n.session_version + 1;
+      db.prepare("UPDATE nurses SET password_hash = ?, invite_token = NULL, invite_expires = NULL, session_version = ?, last_login = datetime('now') WHERE id = ?").run(hashPassword(f.password), ver, n.id);
+      return redirect(res, `/nurse?msg=${encodeURIComponent('Password saved. Tip: add this page to your home screen.')}`, { 'Set-Cookie': sessionCookie(makeSession('n', n.id, ver)) });
+    }
+  }
+
+  const sess = readSession(parseCookies(req).ns);
+  const isNurseArea = p === '/nurse' || p.startsWith('/nurse/');
+  if (!sess) return redirect(res, isNurseArea ? '/nurse/login' : '/login');
+
+  // Signed-in nurse: only her own exams and files.
+  if (sess.role === 'n') {
+    const nurse = db.prepare('SELECT * FROM nurses WHERE id = ? AND active = 1 AND password_hash IS NOT NULL').get(sess.nurseId);
+    if (!nurse || nurse.session_version !== sess.ver) return redirect(res, '/nurse/login', { 'Set-Cookie': 'ns=; HttpOnly; Path=/; Max-Age=0' });
+    const nmsg = new URL(req.url, 'http://x').searchParams.get('msg') || '';
+    const td = today();
+    if (p === '/nurse' && m === 'GET') {
+      const rows = db.prepare(`${BOOKING_SELECT} WHERE b.nurse_id = ? AND b.dme_date >= ? ORDER BY b.dme_date, b.dme_time`).all(nurse.id, td);
+      return send(res, 200, NV.homePage(nurse, rows, nmsg));
+    }
+    if (p === '/nurse/history' && m === 'GET') {
+      const rows = db.prepare(`${BOOKING_SELECT} WHERE b.nurse_id = ? AND b.dme_date < ? ORDER BY b.dme_date DESC, b.dme_time DESC LIMIT 1000`).all(nurse.id, td);
+      return send(res, 200, NV.historyPage(nurse, rows));
+    }
+    if ((mm = p.match(/^\/nurse\/b\/(\d+)(\/(called|upload))?$/))) {
+      const id = Number(mm[1]);
+      const b = db.prepare(`${BOOKING_SELECT} WHERE b.id = ? AND b.nurse_id = ?`).get(id, nurse.id);
+      if (!b) return send(res, 404, NV.linkExpired());
+      if (m === 'GET' && !mm[3]) return send(res, 200, NV.examPage(nurse, b, db.prepare('SELECT * FROM documents WHERE booking_id = ? ORDER BY created_at').all(id), nmsg));
+      if (m === 'POST' && mm[3] === 'called' && !b.cancelled) {
+        db.prepare("UPDATE bookings SET client_called = 1, client_called_at = datetime('now') WHERE id = ?").run(id);
+        return redirect(res, `/nurse/b/${id}?msg=${encodeURIComponent('Marked as called. The office can see it.')}`);
+      }
+      if (m === 'POST' && mm[3] === 'upload' && !b.cancelled) {
+        let parsed;
+        try { parsed = parseMultipart(await readRaw(req, STAFF_FILE_MAX + MB), req.headers['content-type']); }
+        catch (e) { return redirect(res, `/nurse/b/${id}?msg=${encodeURIComponent('That file is too large. The limit is 150 MB.')}`); }
+        const kind = ['summary', 'audio', 'other'].includes(parsed.fields.kind) ? parsed.fields.kind : 'other';
+        const saved = saveDoc(id, kind, parsed.files.file, STAFF_FILE_MAX, 'nurse');
+        if (!saved) return redirect(res, `/nurse/b/${id}?msg=${encodeURIComponent('That file type is not supported. Use PDF, Word, MP3, M4A or WAV.')}`);
+        const kinds = db.prepare('SELECT DISTINCT kind FROM documents WHERE booking_id = ?').all(id).map((r) => r.kind);
+        if (kinds.includes('summary') && kinds.includes('audio')) db.prepare('UPDATE bookings SET report_received = 1 WHERE id = ?').run(id);
+        return redirect(res, `/nurse/b/${id}?msg=${encodeURIComponent(`${saved} uploaded. Thank you!`)}`);
+      }
+    }
+    if ((mm = p.match(/^\/nurse\/docs\/(\d+)$/)) && m === 'GET') {
+      const d = db.prepare('SELECT d.* FROM documents d JOIN bookings b ON b.id = d.booking_id WHERE d.id = ? AND b.nurse_id = ?').get(Number(mm[1]), nurse.id);
+      const file = d && path.join(db.DOCS_DIR, path.basename(d.stored));
+      if (!d || !fs.existsSync(file)) return send(res, 404, NV.linkExpired());
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': fs.statSync(file).size, 'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': `attachment; filename="${d.filename.replace(/"/g, '')}"` });
+      return fs.createReadStream(file).pipe(res);
+    }
+    return redirect(res, '/nurse');
+  }
+  if (sess.role !== 's') return redirect(res, '/login');
+  if (isNurseArea) return redirect(res, '/');
 
   const msg = url.searchParams.get('msg') || '';
   const t = today();
@@ -237,6 +356,8 @@ async function handle(req, res) {
       prepCalls: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? AND b.nurse_id IS NOT NULL AND b.client_called = 0 ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 2)),
       missingDocs: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND (b.demand_status IN (?, ?) OR b.response_status IN (?, ?)) ORDER BY b.dme_date`).all(t, ...MISSING, ...MISSING),
       upcoming: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 6)),
+      urgent: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? AND (b.nurse_id IS NULL OR b.client_called = 0 OR b.demand_status IN (?, ?) OR b.response_status IN (?, ?))
+        ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 2), ...MISSING, ...MISSING),
     };
     return send(res, 200, V.todayPage(data, msg));
   }
@@ -297,7 +418,8 @@ async function handle(req, res) {
       db.prepare(`UPDATE bookings SET dme_date=:dme_date, dme_time=:dme_time, law_firm=:law_firm, requested_by=:requested_by, requested_email=:requested_email, client_name=:client_name, client_phone=:client_phone,
         address=:address, city=:city, state=:state, doctor=:doctor, demand_status=:demand_status, response_status=:response_status, client_called=:client_called,
         summary_sent=:summary_sent, cancelled=:cancelled, notes=:notes, date_received=:date_received, language=:language, fee=:fee, missing_info=:missing_info,
-        invoice_approved=:invoice_approved, report_received=:report_received, invoice_number=:invoice_number WHERE id=:id`).run({ ...c, id });
+        invoice_approved=:invoice_approved, report_received=:report_received, invoice_number=:invoice_number, client_email=:client_email, nurse_notes=:nurse_notes,
+        folder_sent=:folder_sent, marked_complete=:marked_complete, nurse_paid=:nurse_paid WHERE id=:id`).run({ ...c, id });
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Saved.')}`);
     }
   }
@@ -308,9 +430,26 @@ async function handle(req, res) {
   if (p === '/nurses' && m === 'POST') {
     const n = cleanNurse(await readBody(req));
     if (!n.name || !n.state) return send(res, 400, V.nurseEditPage(n, 'Name and state are required.'));
-    db.prepare(`INSERT INTO nurses (name, phone, state, city, priority, weekly_promise, radius_miles, active, notes)
-      VALUES (:name, :phone, :state, :city, :priority, :weekly_promise, :radius_miles, :active, :notes)`).run(n);
-    return redirect(res, '/nurses');
+    if (n.email && db.prepare('SELECT 1 FROM nurses WHERE lower(email) = ?').get(n.email)) return send(res, 400, V.nurseEditPage(n, 'Another nurse already uses that email.'));
+    const nid = db.prepare(`INSERT INTO nurses (name, phone, email, state, city, priority, weekly_promise, radius_miles, active, notes)
+      VALUES (:name, :phone, :email, :state, :city, :priority, :weekly_promise, :radius_miles, :active, :notes)`).run(n).lastInsertRowid;
+    return redirect(res, `/nurses/${nid}?msg=${encodeURIComponent('Nurse added.' + (n.email ? ' You can send her an app invite below.' : ''))}`);
+  }
+  if ((mm = p.match(/^\/nurses\/(\d+)\/(invite|revoke)$/)) && m === 'POST') {
+    const id = Number(mm[1]);
+    const n = db.prepare('SELECT * FROM nurses WHERE id = ?').get(id);
+    if (!n) return send(res, 404, V.notFound());
+    const hist = db.prepare(`${BOOKING_SELECT} WHERE b.nurse_id = ? ORDER BY b.dme_date DESC LIMIT 500`).all(id);
+    if (mm[2] === 'revoke') {
+      db.prepare('UPDATE nurses SET password_hash = NULL, invite_token = NULL, invite_expires = NULL, session_version = session_version + 1 WHERE id = ?').run(id);
+      return redirect(res, `/nurses/${id}?msg=${encodeURIComponent('App login turned off. She has been signed out.')}`);
+    }
+    if (!n.email) return redirect(res, `/nurses/${id}?msg=${encodeURIComponent('Add her email first.')}`);
+    const token = crypto.randomBytes(24).toString('base64url');
+    db.prepare('UPDATE nurses SET invite_token = ?, invite_expires = ? WHERE id = ?').run(sha(token), new Date(Date.now() + 7 * 86400000).toISOString(), id);
+    const base = `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host}`;
+    const fresh = db.prepare('SELECT * FROM nurses WHERE id = ?').get(id);
+    return send(res, 200, V.nurseEditPage(fresh, 'Invite link ready. Text or copy it below. It is only shown now.', hist, `${base}/nurse/invite/${token}`));
   }
   if ((mm = p.match(/^\/nurses\/(\d+)$/))) {
     const id = Number(mm[1]);
@@ -321,8 +460,11 @@ async function handle(req, res) {
     if (m === 'POST') {
       const c = cleanNurse(await readBody(req));
       if (!c.name || !c.state) return send(res, 400, V.nurseEditPage({ ...c, id }, 'Name and state are required.'));
-      db.prepare(`UPDATE nurses SET name=:name, phone=:phone, state=:state, city=:city, priority=:priority, weekly_promise=:weekly_promise,
-        radius_miles=:radius_miles, active=:active, notes=:notes WHERE id=:id`).run({ ...c, id });
+      if (c.email && db.prepare('SELECT 1 FROM nurses WHERE lower(email) = ? AND id != ?').get(c.email, id)) return send(res, 400, V.nurseEditPage({ ...n, ...c, id }, 'Another nurse already uses that email.', hist));
+      // Changing her email or turning her off signs her out.
+      const bump = (c.email || '') !== (n.email || '') || (!c.active && n.active) ? 1 : 0;
+      db.prepare(`UPDATE nurses SET name=:name, phone=:phone, email=:email, state=:state, city=:city, priority=:priority, weekly_promise=:weekly_promise,
+        radius_miles=:radius_miles, active=:active, notes=:notes, session_version = session_version + :bump WHERE id=:id`).run({ ...c, id, bump });
       return redirect(res, `/nurses/${id}?msg=Saved.`);
     }
   }
@@ -453,9 +595,10 @@ async function handle(req, res) {
       ['client_phone', 'Client phone'], ['address', 'Location address'], ['city', 'City'], ['state', 'State'], ['doctor', 'Doctor'], ['nurse_name', 'Nurse assigned'],
       ['demand_status', 'Demand letter'], ['response_status', 'Response letter'], ['client_called', 'Client called'], ['summary_sent', 'Summary sent'], ['notes', 'Notes'],
       ['date_received', 'Date received'], ['language', 'Language'], ['fee', 'Fee'], ['missing_info', 'Missing info'], ['cancelled', 'Cancelled'],
-      ['invoice_approved', 'Invoice approved'], ['report_received', 'Report & audio received'], ['invoice_number', 'Invoice #']];
+      ['invoice_approved', 'Invoice approved'], ['report_received', 'Report & audio received'], ['invoice_number', 'Invoice #'],
+      ['folder_sent', 'Folder sent'], ['marked_complete', 'Marked complete'], ['nurse_paid', 'Nurse paid']];
     const lines = [cols.map((c) => c[1]).join(',')].concat(rows.map((r) => cols.map(([k]) => csvCell(
-      ['client_called', 'summary_sent', 'cancelled', 'invoice_approved', 'report_received'].includes(k) ? (r[k] ? 'TRUE' : 'FALSE') : r[k])).join(',')));
+      ['client_called', 'summary_sent', 'cancelled', 'invoice_approved', 'report_received', 'folder_sent', 'marked_complete', 'nurse_paid'].includes(k) ? (r[k] ? 'TRUE' : 'FALSE') : r[k])).join(',')));
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="nutris-bookings-${t}.csv"` });
     return res.end(lines.join('\n'));
   }

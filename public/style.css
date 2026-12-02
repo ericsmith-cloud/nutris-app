@@ -136,3 +136,32 @@ table.sheet td.nowrap, table.sheet th { white-space: nowrap; }
 .flash.warnbox { background: var(--warnbg); color: var(--warn); font-weight: 500; }
 .mobile-only { display: none; }
 @media (max-width: 760px) { .desktop-only { display: none !important; } .mobile-only { display: block; } }
+
+/* ---------- nurse portal ---------- */
+.nlist { padding: 6px 12px; }
+.ncard { display:grid; grid-template-columns: 120px 1fr; gap: 12px; padding: 12px 4px; border-top: 1px solid var(--line); text-decoration:none; color: inherit; }
+.ncard:first-child { border-top: 0; } .ncard:hover { background: #F8FAFC; } .ncard.cx { opacity: .6; }
+.ndate strong { display:block; color: var(--navy); } .ndate span { display:block; color: var(--muted); font-size: 14px; }
+.ndate em { display:inline-block; margin-top: 4px; font-style: normal; font-size: 12px; font-weight: 700; color: #005F85; background: #DDF4FD; padding: 1px 7px; border-radius: 6px; }
+.nwho strong { font-size: 16px; } .nwho span { display:block; color: var(--muted); font-size: 13px; } .nwho .chip { margin: 4px 4px 0 0; }
+.kv { display:grid; grid-template-columns: 120px 1fr; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); align-items: center; }
+.kv:first-child { border-top: 0; } .kv > span { color: var(--muted); font-size: 13px; font-weight: 600; }
+.instr { margin-top: 10px; background: var(--bluebg); border-radius: 8px; padding: 10px 12px; } .instr p { margin: 4px 0 0; }
+.acct { display:flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+@media (max-width: 640px) { .ncard { grid-template-columns: 1fr; gap: 4px; } .kv { grid-template-columns: 1fr; gap: 2px; } }
+
+/* ---------- urgency ---------- */
+.chip.urgent { background: #D93025; color: #fff; } .chip.important { background: #FDD663; color: #5F4300; } .chip.soon { background: #CEEAD6; color: #0D652D; }
+table.sheet tbody tr.is-urgent td:first-child { box-shadow: inset 4px 0 0 #D93025; }
+.urgentcard { border-left: 5px solid #D93025; } .urgentcard h2 { display:flex; align-items:center; gap: 8px; flex-wrap: wrap; }
+
+/* office-sheet column layout */
+table.sheet.office th, table.sheet.office td { white-space: nowrap; }
+table.sheet .ctr { text-align: center; }
+table.sheet td.clip { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.sheet td.muted { color: var(--muted); }
+.miss { color: var(--warn); font-weight: 600; }
+table.sheet tbody tr.is-cx td.ctr .tick { color: #8A96A3; }
+.row .who span.chip { display:inline-block; margin-left: 4px; }
+table.sheet.office td.clipw { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.nwho span.chip { display:inline-block; }
