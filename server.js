@@ -183,8 +183,13 @@ function candidates(b) {
     SELECT n.*, (SELECT COUNT(*) FROM bookings x WHERE x.nurse_id = n.id AND x.cancelled = 0
                  AND x.dme_date BETWEEN ? AND ?) AS week_count
     FROM nurses n WHERE n.active = 1 AND n.state = ?`).all(ws, we, b.state)
-    .map((n) => ({ ...n, owed: n.weekly_promise > 0 && n.week_count < n.weekly_promise ? 1 : 0 }))
-    .sort((a, c) => c.owed - a.owed || a.priority - c.priority || a.name.localeCompare(c.name));
+    .map((n) => {
+      const away = db.prepare('SELECT * FROM time_off WHERE nurse_id = ? AND start_date <= ? AND end_date >= ? ORDER BY end_date DESC').get(n.id, b.dme_date, b.dme_date);
+      const sameDay = db.prepare('SELECT dme_time, city FROM bookings WHERE nurse_id = ? AND dme_date = ? AND cancelled = 0 AND id != ? ORDER BY dme_time').all(n.id, b.dme_date, b.id);
+      return { ...n, away, sameDay, owed: n.weekly_promise > 0 && n.week_count < n.weekly_promise ? 1 : 0 };
+    })
+    // Away nurses last; then anyone owed weekly appointments; then the state's priority order.
+    .sort((a, c) => (a.away ? 1 : 0) - (c.away ? 1 : 0) || c.owed - a.owed || a.priority - c.priority || a.name.localeCompare(c.name));
 }
 
 const BOOKING_COLS = ['dme_date', 'dme_time', 'law_firm', 'requested_by', 'requested_email', 'client_name', 'client_phone', 'address', 'city', 'state', 'doctor',
@@ -332,6 +337,21 @@ async function handle(req, res) {
         return redirect(res, `/nurse/b/${id}?msg=${encodeURIComponent(`${saved} uploaded. Thank you!`)}`);
       }
     }
+    if (p === '/nurse/away') {
+      if (m === 'POST') {
+        const f = await readBody(req);
+        if (f.delete) {
+          db.prepare('DELETE FROM time_off WHERE id = ? AND nurse_id = ?').run(Number(f.delete), nurse.id);
+          return redirect(res, `/nurse/away?msg=${encodeURIComponent('Removed.')}`);
+        }
+        const okDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
+        if (!okDate(f.start_date) || !okDate(f.end_date) || f.end_date < f.start_date || f.end_date < td) return redirect(res, `/nurse/away?msg=${encodeURIComponent('Pick a start and end date in the future.')}`);
+        db.prepare("INSERT INTO time_off (nurse_id, start_date, end_date, note, added_by) VALUES (?, ?, ?, ?, 'nurse')").run(nurse.id, f.start_date, f.end_date, (f.note || '').trim().slice(0, 200) || null);
+        return redirect(res, `/nurse/away?msg=${encodeURIComponent('Saved. The office will not offer you exams on those dates.')}`);
+      }
+      const list = db.prepare('SELECT * FROM time_off WHERE nurse_id = ? AND end_date >= ? ORDER BY start_date').all(nurse.id, td);
+      return send(res, 200, NV.awayPage(nurse, list, nmsg));
+    }
     if ((mm = p.match(/^\/nurse\/docs\/(\d+)$/)) && m === 'GET') {
       const d = db.prepare('SELECT d.* FROM documents d JOIN bookings b ON b.id = d.booking_id WHERE d.id = ? AND b.nurse_id = ?').get(Number(mm[1]), nurse.id);
       const file = d && path.join(db.DOCS_DIR, path.basename(d.stored));
@@ -425,7 +445,11 @@ async function handle(req, res) {
   }
 
   // Nurses
-  if (p === '/nurses' && m === 'GET') return send(res, 200, V.nursesPage(db.prepare('SELECT * FROM nurses ORDER BY state, active DESC, priority, name').all(), msg));
+  if (p === '/nurses' && m === 'GET') {
+    const list = db.prepare(`SELECT n.*, (SELECT end_date FROM time_off o WHERE o.nurse_id = n.id AND o.start_date <= ? AND o.end_date >= ? ORDER BY end_date DESC LIMIT 1) AS away_until,
+      (SELECT COUNT(*) FROM bookings b WHERE b.nurse_id = n.id AND b.cancelled = 0) AS exam_count FROM nurses n ORDER BY state, active DESC, priority, name`).all(t, t);
+    return send(res, 200, V.nursesPage(list, msg));
+  }
   if (p === '/nurses/new' && m === 'GET') return send(res, 200, V.nurseEditPage({}));
   if (p === '/nurses' && m === 'POST') {
     const n = cleanNurse(await readBody(req));
@@ -435,6 +459,57 @@ async function handle(req, res) {
       VALUES (:name, :phone, :email, :state, :city, :priority, :weekly_promise, :radius_miles, :active, :notes)`).run(n).lastInsertRowid;
     return redirect(res, `/nurses/${nid}?msg=${encodeURIComponent('Nurse added.' + (n.email ? ' You can send her an app invite below.' : ''))}`);
   }
+  // Priority order per state: drag to reorder, then save.
+  if (p === '/nurses/order') {
+    const states = db.prepare('SELECT state, COUNT(*) n FROM nurses WHERE active = 1 GROUP BY state ORDER BY state').all();
+    const st = STATES.includes(url.searchParams.get('state')) ? url.searchParams.get('state') : (states.find((x) => x.state === 'CA') || states[0] || { state: 'CA' }).state;
+    if (m === 'POST') {
+      const f = await readBody(req);
+      const ids = String(f.order || '').split(',').map(Number).filter(Boolean);
+      const upd = db.prepare('UPDATE nurses SET priority = ? WHERE id = ? AND state = ?');
+      db.exec('BEGIN'); ids.forEach((id, i) => upd.run(i + 1, id, st)); db.exec('COMMIT');
+      return redirect(res, `/nurses/order?state=${st}&msg=${encodeURIComponent(`${st} order saved. ${ids.length} nurses ranked.`)}`);
+    }
+    const list = db.prepare('SELECT * FROM nurses WHERE active = 1 AND state = ? ORDER BY priority, name').all(st);
+    const t2 = today();
+    list.forEach((n) => { n.away = db.prepare('SELECT * FROM time_off WHERE nurse_id = ? AND end_date >= ? ORDER BY start_date LIMIT 1').get(n.id, t2); });
+    return send(res, 200, V.nurseOrderPage(st, states, list, msg));
+  }
+
+  if ((mm = p.match(/^\/nurses\/(\d+)\/(timeoff|timeoff-delete|merge)$/)) && m === 'POST') {
+    const id = Number(mm[1]);
+    const n = db.prepare('SELECT * FROM nurses WHERE id = ?').get(id);
+    if (!n) return send(res, 404, V.notFound());
+    const f = await readBody(req);
+    if (mm[2] === 'timeoff') {
+      const okDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
+      if (!okDate(f.start_date) || !okDate(f.end_date) || f.end_date < f.start_date) return redirect(res, `/nurses/${id}?msg=${encodeURIComponent('Pick a start and end date (end on or after start).')}`);
+      db.prepare("INSERT INTO time_off (nurse_id, start_date, end_date, note, added_by) VALUES (?, ?, ?, ?, 'office')").run(id, f.start_date, f.end_date, (f.note || '').trim() || null);
+      return redirect(res, `/nurses/${id}?msg=${encodeURIComponent('Time off added. She is skipped in the nurse list for those dates.')}`);
+    }
+    if (mm[2] === 'timeoff-delete') {
+      db.prepare('DELETE FROM time_off WHERE id = ? AND nurse_id = ?').run(Number(f.time_off_id), id);
+      return redirect(res, `/nurses/${id}?msg=${encodeURIComponent('Time off removed.')}`);
+    }
+    if (mm[2] === 'merge') {
+      const into = db.prepare('SELECT * FROM nurses WHERE id = ?').get(Number(f.into));
+      if (!into || into.id === id) return redirect(res, `/nurses/${id}?msg=${encodeURIComponent('Pick a different nurse to merge into.')}`);
+      db.exec('BEGIN');
+      try {
+        const moved = db.prepare('UPDATE bookings SET nurse_id = ? WHERE nurse_id = ?').run(into.id, id).changes;
+        db.prepare('UPDATE time_off SET nurse_id = ? WHERE nurse_id = ?').run(into.id, id);
+        // Keep the target's details; fill any blanks from the merged nurse.
+        db.prepare(`UPDATE nurses SET phone = COALESCE(phone, ?), city = COALESCE(city, ?), radius_miles = COALESCE(radius_miles, ?),
+          notes = TRIM(COALESCE(notes, '') || CASE WHEN ? IS NOT NULL THEN char(10) || ? ELSE '' END) WHERE id = ?`)
+          .run(n.phone, n.city, n.radius_miles, n.notes, n.notes, into.id);
+        if (!into.email && n.email && !n.password_hash) db.prepare('UPDATE nurses SET email = ? WHERE id = ?').run(n.email, into.id);
+        db.prepare('DELETE FROM nurses WHERE id = ?').run(id);
+        db.exec('COMMIT');
+        return redirect(res, `/nurses/${into.id}?msg=${encodeURIComponent(`Merged ${n.name} into ${into.name}. ${moved} exams moved.`)}`);
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+    }
+  }
+
   if ((mm = p.match(/^\/nurses\/(\d+)\/(invite|revoke)$/)) && m === 'POST') {
     const id = Number(mm[1]);
     const n = db.prepare('SELECT * FROM nurses WHERE id = ?').get(id);
@@ -456,7 +531,11 @@ async function handle(req, res) {
     const n = db.prepare('SELECT * FROM nurses WHERE id = ?').get(id);
     if (!n) return send(res, 404, V.notFound());
     const hist = db.prepare(`${BOOKING_SELECT} WHERE b.nurse_id = ? ORDER BY b.dme_date DESC LIMIT 500`).all(id);
-    if (m === 'GET') return send(res, 200, V.nurseEditPage(n, msg, hist));
+    if (m === 'GET') {
+      const timeOff = db.prepare('SELECT * FROM time_off WHERE nurse_id = ? ORDER BY start_date DESC LIMIT 50').all(id);
+      const others = db.prepare('SELECT id, name, state FROM nurses WHERE id != ? ORDER BY name').all(id);
+      return send(res, 200, V.nurseEditPage(n, msg, hist, '', { timeOff, others }));
+    }
     if (m === 'POST') {
       const c = cleanNurse(await readBody(req));
       if (!c.name || !c.state) return send(res, 400, V.nurseEditPage({ ...c, id }, 'Name and state are required.'));
@@ -547,6 +626,11 @@ async function handle(req, res) {
         seen.add(key);
       });
       const good = parsed.items.filter((i) => !i.problem && !i.duplicate);
+      const willExist = new Set([...nurseByName.keys(), ...good.map((i) => (i.nurse || '').toLowerCase())]);
+      parsed.items.filter((i) => i.availability).forEach((i) => {
+        i.awayKnown = !!(i.away_nurse && i.away_start && i.away_end && willExist.has(i.away_nurse.toLowerCase()));
+        i.problem = i.awayKnown ? `Time off: ${i.away_nurse}` : (i.away_nurse ? `Unknown nurse "${i.away_nurse}"` : 'Availability note');
+      });
       const newFirms = [...new Set(good.map((i) => i.law_firm).filter((n) => n && !firmByName.has(n.toLowerCase())))];
       const newNurses = [...new Set(good.map((i) => i.nurse).filter((n) => n && !nurseByName.has(n.toLowerCase())))];
       if (f.step !== 'import') return send(res, 200, V.bookingImportPage(text, year, { ...parsed, newFirms, newNurses }));
@@ -567,6 +651,12 @@ async function handle(req, res) {
           const st = top(good.filter((i) => i.nurse === name).map((i) => i.state)) || 'CA';
           const r = db.prepare('INSERT INTO nurses (name, state, priority, weekly_promise, active, notes) VALUES (?, ?, 99, 0, 1, ?)').run(name, st, 'Added from the bookings spreadsheet. Add phone and priority.');
           nurseByName.set(name.toLowerCase(), Number(r.lastInsertRowid));
+        }
+        for (const i of parsed.items.filter((x) => x.availability && x.awayKnown)) {
+          const nid = nurseByName.get(i.away_nurse.toLowerCase());
+          if (nid && !db.prepare('SELECT 1 FROM time_off WHERE nurse_id = ? AND start_date = ? AND end_date = ?').get(nid, i.away_start, i.away_end)) {
+            db.prepare("INSERT INTO time_off (nurse_id, start_date, end_date, note, added_by) VALUES (?, ?, ?, ?, 'import')").run(nid, i.away_start, i.away_end, i.away_note);
+          }
         }
         for (const i of good) {
           insertBooking({ ...i, firm_id: i.law_firm ? firmByName.get(i.law_firm.toLowerCase()) : null, nurse_id: i.nurse ? nurseByName.get(i.nurse.toLowerCase()) : null,

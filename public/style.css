@@ -165,3 +165,17 @@ table.sheet tbody tr.is-cx td.ctr .tick { color: #8A96A3; }
 .row .who span.chip { display:inline-block; margin-left: 4px; }
 table.sheet.office td.clipw { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 .nwho span.chip { display:inline-block; }
+
+/* time off, merge, priority order */
+.pill.info { background: var(--infobg); color: var(--info); }
+.cand.away { opacity: .55; }
+.linkbtn { background: none; border: 0; color: var(--teal); font: inherit; font-size: 13px; cursor: pointer; padding: 2px 6px; }
+.linkbtn:hover { text-decoration: underline; }
+.doc.pastoff { opacity: .6; }
+.upload label { font-size: 12px; }
+.mergecard summary { cursor: pointer; list-style: none; } .mergecard summary::-webkit-details-marker { display: none; }
+.orderlist { list-style: none; margin: 0 0 14px; padding: 0; }
+.orderlist li { display:flex; align-items:center; gap: 10px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; background: #fff; cursor: grab; }
+.orderlist li.dragging { opacity: .5; border-style: dashed; }
+.orderlist .grip { color: #A9B3BD; letter-spacing: -2px; } .orderlist .num { width: 28px; font-weight: 700; color: var(--teal); }
+.orderlist .arrows { margin-left: auto; white-space: nowrap; }
