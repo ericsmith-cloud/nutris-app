@@ -401,6 +401,10 @@ async function handle(req, res) {
     return redirect(res, `/bookings/${newId}?msg=${encodeURIComponent('Booking saved. Pick a nurse below.')}`);
   }
 
+  if ((mm = p.match(/^\/bookings\/(\d+)\/called$/)) && m === 'POST') {
+    db.prepare("UPDATE bookings SET client_called = 1, client_called_at = datetime('now') WHERE id = ?").run(Number(mm[1]));
+    return redirect(res, `/?msg=${encodeURIComponent('Prep call marked done.')}`);
+  }
   if ((mm = p.match(/^\/bookings\/(\d+)(\/(assign|unassign|docs))?$/))) {
     const id = Number(mm[1]);
     const b = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(id);
