@@ -89,3 +89,10 @@ footer.foot a { color: var(--muted); }
 .hp { position:absolute; left:-9999px; height:0; overflow:hidden; }
 .center { text-align:center; } .small { font-size: 13px; }
 @media (max-width: 640px) { .firm { grid-template-columns: 1fr; } }
+
+textarea.paste { width: 100%; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; margin: 8px 0 12px; }
+.tablewrap { overflow-x: auto; }
+.grid-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.grid-table th { text-align: left; color: var(--muted); font-size: 12px; font-weight: 600; padding: 6px 8px; border-bottom: 2px solid var(--line); white-space: nowrap; }
+.grid-table td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.grid-table tr.bad td { background: var(--badbg); } .grid-table tr.skip td { color: var(--muted); }

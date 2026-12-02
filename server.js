@@ -8,6 +8,7 @@ const db = require('./lib/db');
 const V = require('./lib/views');
 const { STATES, DOC_STATUSES, MISSING, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
 const { readRaw, parseMultipart } = require('./lib/multipart');
+const { readNurses, readFirms } = require('./lib/importer');
 
 const MB = 1024 * 1024;
 const FIRM_FILE_MAX = 15 * MB;      // per file on the public form
@@ -291,7 +292,7 @@ async function handle(req, res) {
   }
 
   // Nurses
-  if (p === '/nurses' && m === 'GET') return send(res, 200, V.nursesPage(db.prepare('SELECT * FROM nurses ORDER BY state, active DESC, priority, name').all()));
+  if (p === '/nurses' && m === 'GET') return send(res, 200, V.nursesPage(db.prepare('SELECT * FROM nurses ORDER BY state, active DESC, priority, name').all(), msg));
   if (p === '/nurses/new' && m === 'GET') return send(res, 200, V.nurseEditPage({}));
   if (p === '/nurses' && m === 'POST') {
     const n = cleanNurse(await readBody(req));
@@ -317,7 +318,7 @@ async function handle(req, res) {
 
   // Law firms and their booking links
   const base = `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host}`;
-  if (p === '/firms' && m === 'GET') return send(res, 200, V.firmsPage(db.prepare('SELECT * FROM firms WHERE active = 1 OR is_general = 0 ORDER BY is_general DESC, name').all(), base));
+  if (p === '/firms' && m === 'GET') return send(res, 200, V.firmsPage(db.prepare('SELECT * FROM firms WHERE active = 1 OR is_general = 0 ORDER BY is_general DESC, name').all(), base, msg));
   if (p === '/firms/new' && m === 'GET') return send(res, 200, V.firmEditPage({}));
   if (p === '/firms' && m === 'POST') {
     const f = cleanFirm(await readBody(req));
@@ -337,6 +338,41 @@ async function handle(req, res) {
       if (!c.name) return send(res, 400, V.firmEditPage({ ...c, id }, 'Firm name is required.', hist));
       db.prepare('UPDATE firms SET name=:name, contact_name=:contact_name, email=:email, phone=:phone, active=:active WHERE id=:id').run({ ...c, active: body.active ? 1 : 0, id });
       return redirect(res, `/firms/${id}?msg=Saved.`);
+    }
+  }
+
+  // Paste-in import of nurses or law firms: preview first, then add.
+  if ((mm = p.match(/^\/import\/(nurses|firms)$/))) {
+    const kind = mm[1];
+    if (m === 'GET') return send(res, 200, V.importPage(kind));
+    if (m === 'POST') {
+      const f = await readBody(req, 2e6);
+      const text = f.data || '';
+      const parsed = kind === 'nurses' ? readNurses(text) : readFirms(text);
+      const exists = kind === 'nurses'
+        ? (i) => !!db.prepare('SELECT 1 FROM nurses WHERE lower(name) = lower(?) AND state = ?').get(i.name, i.state)
+        : (i) => !!db.prepare('SELECT 1 FROM firms WHERE lower(name) = lower(?) AND is_general = 0').get(i.name);
+      const seen = new Set();
+      parsed.items.forEach((i) => {
+        const ok = !i.problem || i.warnOnly;
+        const key = `${(i.name || '').toLowerCase()}|${i.state || ''}`;
+        i.duplicate = ok && (exists(i) || seen.has(key));
+        seen.add(key);
+      });
+      if (f.step !== 'import') return send(res, 200, V.importPage(kind, text, parsed));
+      const toAdd = parsed.items.filter((i) => (!i.problem || i.warnOnly) && !i.duplicate);
+      const insNurse = db.prepare(`INSERT INTO nurses (name, phone, state, city, priority, weekly_promise, radius_miles, active, notes)
+        VALUES (:name, :phone, :state, :city, :priority, :weekly_promise, :radius_miles, 1, :notes)`);
+      const insFirm = db.prepare('INSERT INTO firms (name, contact_name, email, phone, token) VALUES (:name, :contact_name, :email, :phone, :token)');
+      db.exec('BEGIN');
+      try {
+        for (const i of toAdd) {
+          if (kind === 'nurses') insNurse.run({ name: i.name, phone: i.phone, state: i.state, city: i.city, priority: i.priority, weekly_promise: i.weekly_promise, radius_miles: i.radius_miles, notes: i.notes });
+          else insFirm.run({ name: i.name, contact_name: i.contact_name, email: i.email, phone: i.phone, token: db.newToken() });
+        }
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      return redirect(res, `/${kind}?msg=${encodeURIComponent(`${toAdd.length} ${kind === 'nurses' ? 'nurse' : 'firm'}${toAdd.length === 1 ? '' : 's'} added.`)}`);
     }
   }
 
