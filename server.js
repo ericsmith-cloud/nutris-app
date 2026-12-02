@@ -121,7 +121,7 @@ function redirect(res, to, headers = {}) {
 }
 
 // ---------- data helpers ----------
-const BOOKING_SELECT = `SELECT b.*, n.name AS nurse_name FROM bookings b LEFT JOIN nurses n ON n.id = b.nurse_id`;
+const BOOKING_SELECT = `SELECT b.*, n.name AS nurse_name, (n.password_hash IS NOT NULL) AS nurse_on_app FROM bookings b LEFT JOIN nurses n ON n.id = b.nurse_id`;
 const NOTE_SELECT = `SELECT x.*, b.client_name, b.dme_date, n.name AS nurse_name FROM exam_notes x JOIN bookings b ON b.id = x.booking_id LEFT JOIN nurses n ON n.id = x.nurse_id`;
 
 function cleanBooking(f) {
@@ -391,11 +391,11 @@ async function handle(req, res) {
     const upcomingWhere = `b.cancelled = 0 AND b.dme_date >= ?`;
     const data = {
       needNurse: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.nurse_id IS NULL ORDER BY b.dme_date, b.dme_time`).all(t),
-      prepCalls: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? AND b.nurse_id IS NOT NULL AND b.client_called = 0 ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 2)),
+      prepCalls: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? AND b.nurse_id IS NOT NULL AND b.client_called = 0 AND n.password_hash IS NOT NULL ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 2)),
       missingDocs: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND (b.demand_status IN (?, ?) OR b.response_status IN (?, ?)) ORDER BY b.dme_date`).all(t, ...MISSING, ...MISSING),
       upcoming: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 6)),
       newNotes: db.prepare(NOTE_SELECT + " WHERE x.author = 'nurse' AND x.read_at IS NULL ORDER BY x.created_at DESC LIMIT 50").all(),
-      urgent: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? AND (b.nurse_id IS NULL OR b.client_called = 0 OR b.demand_status IN (?, ?) OR b.response_status IN (?, ?))
+      urgent: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? AND (b.nurse_id IS NULL OR (b.client_called = 0 AND n.password_hash IS NOT NULL) OR b.demand_status IN (?, ?) OR b.response_status IN (?, ?))
         ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 2), ...MISSING, ...MISSING),
     };
     // Month calendar: ?m=YYYY-MM, optional nurse and state filters.

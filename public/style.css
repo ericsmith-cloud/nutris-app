@@ -247,3 +247,5 @@ table.sheet.office td.clipw { max-width: 190px; overflow: hidden; text-overflow:
   .cnum { flex-direction: column; gap: 2px; } .cnum em { background: var(--blue); color: #04222F; }
   .calfilter { margin-left: 0; width: 100%; } .calfilter select { flex: 1; }
 }
+.umore summary { cursor:pointer; list-style:none; font-weight: 700; color: #B3261E; padding: 8px 4px; } .umore summary::-webkit-details-marker { display:none; }
+.umore[open] summary { color: var(--muted); } .umore .ulist { margin-top: 6px; }
