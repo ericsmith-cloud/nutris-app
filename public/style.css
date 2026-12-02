@@ -90,7 +90,7 @@ footer.foot a { color: var(--muted); }
 .center { text-align:center; } .small { font-size: 13px; }
 @media (max-width: 640px) { .firm { grid-template-columns: 1fr; } }
 
-textarea.paste { width: 100%; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; margin: 8px 0 12px; }
+textarea.paste { display:block; width: 100%; box-sizing: border-box; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; margin: 8px 0 12px; }
 .tablewrap { overflow-x: auto; }
 .grid-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .grid-table th { text-align: left; color: var(--muted); font-size: 12px; font-weight: 600; padding: 6px 8px; border-bottom: 2px solid var(--line); white-space: nowrap; }
