@@ -7,6 +7,8 @@ const crypto = require('node:crypto');
 const db = require('./lib/db');
 const V = require('./lib/views');
 const NV = require('./lib/nurseviews');
+const FV = require('./lib/firmviews');
+const mailer = require('./lib/mailer');
 const { STATES, DOC_STATUSES, MISSING, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
 const { readRaw, parseMultipart } = require('./lib/multipart');
 const { readNurses, readFirms, readBookings } = require('./lib/importer');
@@ -28,6 +30,57 @@ function saveDoc(bookingId, kind, file, max, by) {
   fs.writeFileSync(path.join(db.DOCS_DIR, stored), file.data);
   db.prepare('INSERT INTO documents (booking_id, kind, filename, stored, size, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)').run(bookingId, kind, clean, stored, file.data.length, by);
   return clean;
+}
+
+// The app's public address, for links in emails.
+function appUrl(req) {
+  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, '');
+  const proto = req.headers['x-forwarded-proto'] || (process.env.NODE_ENV === 'production' ? 'https' : 'http');
+  return `${proto}://${req.headers.host}`;
+}
+
+// Firm documents a law firm may see: their own letters, not the nurse's summary or audio.
+const FIRM_DOC_KINDS = ['demand', 'response', 'other'];
+
+// Build and save a booking from a firm's form (public link or firm account). Returns { error } or { id, b }.
+function formBooking(f, files, { lawFirm, firmId, firmUserId = null }) {
+  const b = cleanBooking({ ...f, demand_status: f.demand_status, response_status: f.response_status });
+  if (lawFirm) b.law_firm = lawFirm;
+  b.firm_id = firmId || null;
+  b.source = 'form';
+  b.date_received = today();
+  b.client_called = 0; b.summary_sent = 0; b.cancelled = 0;
+  const missing = !b.dme_date || !b.dme_time || !b.client_name || !b.client_phone || !b.address || !b.city || !b.state || !b.requested_by || !b.requested_email || !b.law_firm;
+  if (missing) return { error: 'Please fill in every field marked with *. If you attached files, attach them again.' };
+  if (b.dme_date < today()) return { error: 'The exam date is in the past. Please check the date.' };
+  for (const k of ['demand', 'response']) {
+    const file = files[`${k}_file`];
+    if (file && file.data.length && (file.data.length > FIRM_FILE_MAX || !ALLOWED_EXT.has(fileExt(file.filename)))) return { error: 'One of the files is too large or not a supported type. Use PDF, Word or a photo, up to 15 MB each.' };
+  }
+  const has = (k) => files[`${k}_file`] && files[`${k}_file`].data.length;
+  b.demand_status = has('demand') ? 'Received' : (b.demand_status === "Won't have it" ? b.demand_status : "Don't have it yet");
+  b.response_status = has('response') ? 'Received' : (b.response_status === "Won't have it" ? b.response_status : "Don't have it yet");
+  delete b.firm_user_id;
+  const id = insertBooking(b);
+  if (firmUserId) db.prepare('UPDATE bookings SET firm_user_id = ? WHERE id = ?').run(firmUserId, id);
+  for (const k of ['demand', 'response']) saveDoc(id, k, files[`${k}_file`], FIRM_FILE_MAX, 'firm');
+  return { id, b };
+}
+
+// Confirmation email to the firm after a request (held in the outbox until email is set up).
+function sendRequestEmail(req, id, b) {
+  const mail = FV.requestEmail(b, appUrl(req));
+  mailer.queueEmail({ to: b.requested_email, subject: mail.subject, text: mail.text, kind: 'request-received', bookingId: id });
+}
+
+// Office card listing new firm and nurse accounts waiting for approval.
+function accountsHtml(back = 'firms') {
+  const firmUsers = db.prepare("SELECT * FROM firm_users WHERE status = 'pending' ORDER BY created_at").all();
+  const nurseSignups = db.prepare("SELECT * FROM nurse_signups WHERE status = 'pending' ORDER BY created_at").all();
+  if (!firmUsers.length && !nurseSignups.length) return '';
+  const firms = db.prepare('SELECT id, name, email FROM firms WHERE is_general = 0 ORDER BY name').all();
+  const nurses = db.prepare('SELECT id, name, state, email, password_hash FROM nurses WHERE active = 1 ORDER BY name').all();
+  return FV.accountsCard(firmUsers, firms, nurseSignups, nurses).replace(/<\/form>/g, `<input type="hidden" name="back" value="${back}"></form>`);
 }
 
 // Simple limit on public form submissions per address.
@@ -252,25 +305,56 @@ async function handle(req, res) {
       catch (e) { return send(res, 413, V.requestPage(firm, {}, 'Those files are too large. Each file can be up to 15 MB.')); }
       const f = parsed.fields;
       if (f.website) return send(res, 200, V.requestThanks(firm, { client_name: f.client_name || '', dme_date: '' })); // bots fill the hidden field
-      const b = cleanBooking({ ...f, demand_status: f.demand_status, response_status: f.response_status });
-      b.law_firm = firm.is_general ? b.law_firm : firm.name;
-      b.firm_id = firm.is_general ? null : firm.id;
-      b.source = 'form';
-      b.date_received = today();
-      b.client_called = 0; b.summary_sent = 0; b.cancelled = 0;
-      const missing = !b.dme_date || !b.dme_time || !b.client_name || !b.client_phone || !b.address || !b.city || !b.state || !b.requested_by || !b.requested_email || !b.law_firm;
-      if (missing) return send(res, 400, V.requestPage(firm, f, 'Please fill in every field marked with *. If you attached files, attach them again.'));
-      if (b.dme_date < today()) return send(res, 400, V.requestPage(firm, f, 'The exam date is in the past. Please check the date.'));
-      for (const k of ['demand', 'response']) {
-        const file = parsed.files[`${k}_file`];
-        if (file && (file.data.length > FIRM_FILE_MAX || !ALLOWED_EXT.has(fileExt(file.filename)))) return send(res, 400, V.requestPage(firm, f, 'One of the files is too large or not a supported type. Use PDF, Word or a photo, up to 15 MB.'));
-      }
-      b.demand_status = parsed.files.demand_file ? 'Received' : (b.demand_status === "Won't have it" ? b.demand_status : "Don't have it yet");
-      b.response_status = parsed.files.response_file ? 'Received' : (b.response_status === "Won't have it" ? b.response_status : "Don't have it yet");
-      const id = insertBooking(b);
-      for (const k of ['demand', 'response']) saveDoc(id, k, parsed.files[`${k}_file`], FIRM_FILE_MAX, 'firm');
+      const r = formBooking(f, parsed.files, { lawFirm: firm.is_general ? '' : firm.name, firmId: firm.is_general ? null : firm.id });
+      if (r.error) return send(res, 400, V.requestPage(firm, f, r.error));
+      const b = r.b;
+      sendRequestEmail(req, r.id, b);
       return send(res, 200, V.requestThanks(firm, b));
     }
+  }
+
+  // ---------- law firm accounts (public part) ----------
+  const clientIp = () => (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  if (p === '/firm/login' && m === 'GET') return send(res, 200, FV.firmLoginPage('', url.searchParams.get('email') || ''));
+  if (p === '/firm/login' && m === 'POST') {
+    const f = await readBody(req);
+    const email = String(f.email || '').trim().toLowerCase();
+    const keys = ['firm:' + clientIp(), 'email:' + email];
+    if (tooManyFails(keys)) return send(res, 429, FV.firmLoginPage('Too many tries. Wait 15 minutes, or call 661-362-8333.', email));
+    const u = db.prepare("SELECT * FROM firm_users WHERE email = ? AND status IN ('pending', 'active')").get(email);
+    if (!u || !checkPassword(f.password, u.password_hash)) { noteFail(keys); return send(res, 401, FV.firmLoginPage('That email and password do not match.', email)); }
+    db.prepare("UPDATE firm_users SET last_login = datetime('now') WHERE id = ?").run(u.id);
+    return redirect(res, '/firm', { 'Set-Cookie': sessionCookie(makeSession('f', u.id, u.session_version)) });
+  }
+  if (p === '/firm/signup' && m === 'GET') {
+    const q = url.searchParams;
+    return send(res, 200, FV.firmSignupPage({ email: q.get('email') || '', name: q.get('name') || '', firm_name: q.get('firm_name') || '' }));
+  }
+  if (p === '/firm/signup' && m === 'POST') {
+    const f = await readBody(req);
+    if (f.website) return send(res, 200, FV.signupDone('firm'));
+    if (tooMany(clientIp())) return send(res, 429, FV.firmSignupPage(f, 'Too many tries from this connection. Please call 661-362-8333.'));
+    const v = { firm_name: String(f.firm_name || '').trim().slice(0, 160), name: String(f.name || '').trim().slice(0, 120), email: String(f.email || '').trim().toLowerCase().slice(0, 200), phone: String(f.phone || '').trim().slice(0, 40) };
+    if (!v.firm_name || !v.name || !EMAIL_RE.test(v.email)) return send(res, 400, FV.firmSignupPage(v, 'Please fill in your firm, name and a valid email.'));
+    if (String(f.password || '').length < 8) return send(res, 400, FV.firmSignupPage(v, 'Use a password of at least 8 characters.'));
+    if (f.password !== f.password2) return send(res, 400, FV.firmSignupPage(v, 'The two passwords do not match.'));
+    if (db.prepare('SELECT 1 FROM firm_users WHERE email = ?').get(v.email)) return send(res, 400, FV.firmSignupPage(v, 'There is already an account for that email. Sign in instead, or call 661-362-8333.'));
+    db.prepare('INSERT INTO firm_users (name, email, phone, firm_name, password_hash) VALUES (?, ?, ?, ?, ?)').run(v.name, v.email, v.phone || null, v.firm_name, hashPassword(f.password));
+    return send(res, 200, FV.signupDone('firm'));
+  }
+  if (p === '/nurse/signup' && m === 'GET') return send(res, 200, FV.nurseSignupPage());
+  if (p === '/nurse/signup' && m === 'POST') {
+    const f = await readBody(req);
+    if (f.website) return send(res, 200, FV.signupDone('nurse'));
+    if (tooMany(clientIp())) return send(res, 429, FV.nurseSignupPage(f, 'Too many tries from this connection. Please call 661-362-8333.'));
+    const v = { name: String(f.name || '').trim().slice(0, 120), email: String(f.email || '').trim().toLowerCase().slice(0, 200), phone: String(f.phone || '').trim().slice(0, 40), state: STATES.includes(f.state) ? f.state : '' };
+    if (!v.name || !EMAIL_RE.test(v.email) || !v.phone || !v.state) return send(res, 400, FV.nurseSignupPage(v, 'Please fill in every field.'));
+    if (String(f.password || '').length < 8) return send(res, 400, FV.nurseSignupPage(v, 'Use a password of at least 8 characters.'));
+    if (f.password !== f.password2) return send(res, 400, FV.nurseSignupPage(v, 'The two passwords do not match.'));
+    if (db.prepare('SELECT 1 FROM nurses WHERE lower(email) = ? AND password_hash IS NOT NULL').get(v.email)) return send(res, 400, FV.nurseSignupPage(v, 'You already have an account. Sign in instead.'));
+    db.prepare("DELETE FROM nurse_signups WHERE email = ? AND status = 'pending'").run(v.email);
+    db.prepare('INSERT INTO nurse_signups (name, email, phone, state, password_hash) VALUES (?, ?, ?, ?, ?)').run(v.name, v.email, v.phone, v.state, hashPassword(f.password));
+    return send(res, 200, FV.signupDone('nurse'));
   }
 
   // ---------- nurse accounts ----------
@@ -282,6 +366,10 @@ async function handle(req, res) {
     const keys = ['nurse:' + ip, 'email:' + email];
     if (tooManyFails(keys)) return send(res, 429, NV.loginPage('Too many tries. Wait 15 minutes, or call the office for a new link.', email));
     const n = db.prepare('SELECT * FROM nurses WHERE lower(email) = ? AND active = 1 AND password_hash IS NOT NULL').get(email);
+    if (!n) {
+      const pend = db.prepare("SELECT * FROM nurse_signups WHERE email = ? AND status = 'pending' ORDER BY id DESC").get(email);
+      if (pend && checkPassword(f.password, pend.password_hash)) return send(res, 200, FV.nursePending());
+    }
     if (!n || !checkPassword(f.password, n.password_hash)) { noteFail(keys); return send(res, 401, NV.loginPage('That email and password do not match.', email)); }
     db.prepare("UPDATE nurses SET last_login = datetime('now') WHERE id = ?").run(n.id);
     return redirect(res, '/nurse', { 'Set-Cookie': sessionCookie(makeSession('n', n.id, n.session_version)) });
@@ -307,7 +395,63 @@ async function handle(req, res) {
     return send(res, 200, require('./lib/landing').landingPage({ token: g ? g.token : '', cssVersion: V.CSS_VERSION, officeEmail: V.OFFICE_EMAIL }));
   }
   const isNurseArea = p === '/nurse' || p.startsWith('/nurse/');
-  if (!sess) return redirect(res, isNurseArea ? '/nurse/login' : '/login');
+  if (!sess) return redirect(res, isNurseArea ? '/nurse/login' : (p === '/firm' || p.startsWith('/firm/')) ? '/firm/login' : '/login');
+
+  // Signed-in law firm: only their firm's bookings (or, until approved, the ones they booked themselves).
+  if (sess.role === 'f') {
+    const user = db.prepare("SELECT * FROM firm_users WHERE id = ? AND status IN ('pending', 'active')").get(sess.nurseId);
+    if (!user || user.session_version !== sess.ver) return redirect(res, '/firm/login', { 'Set-Cookie': 'ns=; HttpOnly; Path=/; Max-Age=0' });
+    const firm = user.status === 'active' && user.firm_id ? db.prepare('SELECT * FROM firms WHERE id = ?').get(user.firm_id) : null;
+    const scope = firm ? ['(b.firm_id = ? OR b.firm_user_id = ?)', [firm.id, user.id]] : ['b.firm_user_id = ?', [user.id]];
+    const fmsg = url.searchParams.get('msg') || '';
+    const td = today();
+    const getBooking = (id) => db.prepare(`${BOOKING_SELECT} WHERE b.id = ? AND ${scope[0]}`).get(id, ...scope[1]);
+    if (p === '/firm' && m === 'GET') {
+      const up = db.prepare(`${BOOKING_SELECT} WHERE ${scope[0]} AND b.dme_date >= ? ORDER BY b.dme_date, b.dme_time`).all(...scope[1], td);
+      const past = db.prepare(`${BOOKING_SELECT} WHERE ${scope[0]} AND b.dme_date < ? ORDER BY b.dme_date DESC, b.dme_time DESC LIMIT 500`).all(...scope[1], td);
+      return send(res, 200, FV.firmHome(user, firm, up, past, fmsg));
+    }
+    if (p === '/firm/book' && m === 'GET') return send(res, 200, FV.firmBookPage(user, firm));
+    if (p === '/firm/book' && m === 'POST') {
+      let parsed;
+      try { parsed = parseMultipart(await readRaw(req, 2 * FIRM_FILE_MAX + 2 * MB), req.headers['content-type']); }
+      catch (e) { return send(res, 413, FV.firmBookPage(user, firm, {}, 'Those files are too large. Each file can be up to 15 MB.')); }
+      const f = { ...parsed.fields, requested_by: user.name, requested_email: user.email };
+      const r = formBooking(f, parsed.files, { lawFirm: firm ? firm.name : user.firm_name, firmId: firm ? firm.id : null, firmUserId: user.id });
+      if (r.error) return send(res, 400, FV.firmBookPage(user, firm, parsed.fields, r.error));
+      sendRequestEmail(req, r.id, r.b);
+      return redirect(res, `/firm/b/${r.id}?msg=${encodeURIComponent('Request received. Nutris will confirm your nurse shortly.')}`);
+    }
+    if ((mm = p.match(/^\/firm\/b\/(\d+)(\/upload)?$/))) {
+      const b = getBooking(Number(mm[1]));
+      if (!b) return redirect(res, '/firm');
+      if (m === 'GET' && !mm[2]) {
+        const docs = db.prepare(`SELECT * FROM documents WHERE booking_id = ? AND kind IN (${FIRM_DOC_KINDS.map(() => '?').join(',')}) ORDER BY created_at`).all(b.id, ...FIRM_DOC_KINDS);
+        return send(res, 200, FV.firmBookingPage(user, b, docs, fmsg));
+      }
+      if (m === 'POST' && mm[2]) {
+        if (b.cancelled || b.dme_date < td) return redirect(res, `/firm/b/${b.id}`);
+        let parsed;
+        try { parsed = parseMultipart(await readRaw(req, FIRM_FILE_MAX + MB), req.headers['content-type']); }
+        catch (e) { return redirect(res, `/firm/b/${b.id}?msg=${encodeURIComponent('That file is too large. Files can be up to 15 MB.')}`); }
+        const kind = FIRM_DOC_KINDS.includes(parsed.fields.kind) ? parsed.fields.kind : 'other';
+        const saved = saveDoc(b.id, kind, parsed.files.file, FIRM_FILE_MAX, 'firm');
+        if (!saved) return redirect(res, `/firm/b/${b.id}?msg=${encodeURIComponent('That file could not be added. Use PDF, Word or a photo, up to 15 MB.')}`);
+        if (kind === 'demand') db.prepare("UPDATE bookings SET demand_status = 'Received' WHERE id = ?").run(b.id);
+        if (kind === 'response') db.prepare("UPDATE bookings SET response_status = 'Received' WHERE id = ?").run(b.id);
+        return redirect(res, `/firm/b/${b.id}?msg=${encodeURIComponent(`Uploaded ${saved}. Thank you.`)}`);
+      }
+    }
+    if ((mm = p.match(/^\/firm\/docs\/(\d+)$/)) && m === 'GET') {
+      const d = db.prepare(`SELECT * FROM documents WHERE id = ? AND kind IN (${FIRM_DOC_KINDS.map(() => '?').join(',')})`).get(Number(mm[1]), ...FIRM_DOC_KINDS);
+      const file = d && getBooking(d.booking_id) && path.join(db.DOCS_DIR, path.basename(d.stored));
+      if (!file || !fs.existsSync(file)) return redirect(res, '/firm');
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': fs.statSync(file).size, 'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': `attachment; filename="${d.filename.replace(/"/g, '')}"` });
+      return fs.createReadStream(file).pipe(res);
+    }
+    return redirect(res, '/firm');
+  }
 
   // Signed-in nurse: only her own exams and files.
   if (sess.role === 'n') {
@@ -419,6 +563,7 @@ async function handle(req, res) {
     data.cal = { view, date: calDate, rows: calRows, filters: { nurse: fNurse, state: fState,
       nurses: db.prepare('SELECT DISTINCT name FROM nurses WHERE active = 1 ORDER BY name').all().map((r) => r.name),
       states: db.prepare('SELECT DISTINCT state FROM bookings ORDER BY state').all().map((r) => r.state) } };
+    data.accounts = accountsHtml('today');
     return send(res, 200, V.todayPage(data, msg));
   }
 
@@ -611,7 +756,55 @@ async function handle(req, res) {
 
   // Law firms and their booking links
   const base = `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host}`;
-  if (p === '/firms' && m === 'GET') return send(res, 200, V.firmsPage(db.prepare('SELECT * FROM firms WHERE active = 1 OR is_general = 0 ORDER BY is_general DESC, name').all(), base, msg));
+  if (p === '/firms' && m === 'GET') {
+    const firms = db.prepare('SELECT * FROM firms WHERE active = 1 OR is_general = 0 ORDER BY is_general DESC, name').all();
+    const users = db.prepare("SELECT u.*, f.name AS firm FROM firm_users u LEFT JOIN firms f ON f.id = u.firm_id WHERE u.status != 'declined' ORDER BY u.status = 'pending' DESC, u.created_at DESC").all();
+    return send(res, 200, V.firmsPage(firms, base, msg, accountsHtml() + FV.firmUsersCard(users)));
+  }
+  if (p === '/emails' && m === 'GET') return send(res, 200, FV.outboxPage(db.prepare('SELECT * FROM outbox ORDER BY id DESC LIMIT 300').all(), mailer.enabled()));
+  if ((mm = p.match(/^\/accounts\/(firm|nurse)\/(\d+)$/)) && m === 'POST') {
+    const f = await readBody(req);
+    const id = Number(mm[2]);
+    const back = (text) => redirect(res, `${f.back === 'today' ? '/' : '/firms'}?msg=${encodeURIComponent(text)}`);
+    if (mm[1] === 'firm') {
+      const u = db.prepare('SELECT * FROM firm_users WHERE id = ?').get(id);
+      if (!u) return back('Account not found.');
+      if (f.do === 'decline') { db.prepare("UPDATE firm_users SET status = 'declined', session_version = session_version + 1 WHERE id = ?").run(id); return back(`Declined ${u.email}.`); }
+      if (f.do === 'off') { db.prepare("UPDATE firm_users SET status = 'off', session_version = session_version + 1 WHERE id = ?").run(id); return back(`Turned off ${u.email}. They are signed out.`); }
+      if (f.do === 'approve') {
+        let firmId = Number(f.firm_id);
+        if (f.firm_id === 'new' || !db.prepare('SELECT 1 FROM firms WHERE id = ? AND is_general = 0').get(firmId)) {
+          firmId = db.prepare('INSERT INTO firms (name, contact_name, email, phone, token) VALUES (?, ?, ?, ?, ?)').run(u.firm_name || u.name, u.name, u.email, u.phone, db.newToken()).lastInsertRowid;
+        }
+        db.prepare("UPDATE firm_users SET status = 'active', firm_id = ? WHERE id = ?").run(firmId, id);
+        db.prepare('UPDATE bookings SET firm_id = ? WHERE firm_id IS NULL AND (firm_user_id = ? OR lower(requested_email) = lower(?))').run(firmId, id, u.email);
+        const firm = db.prepare('SELECT name FROM firms WHERE id = ?').get(firmId);
+        mailer.queueEmail({ to: u.email, kind: 'account-approved', subject: 'Your Nutris account is ready',
+          text: `Hi ${u.name.split(' ')[0]},\n\nYour Nutris account for ${firm.name} is confirmed. Sign in to book nurses, track every exam and upload letters:\n${appUrl(req)}/firm/login\n\nQuestions? Call 661-362-8333 or reply to this email.\n\nNutris Legal Nurse Consultants` });
+        return back(`Approved ${u.email} for ${firm.name}.`);
+      }
+    } else {
+      const sgn = db.prepare("SELECT * FROM nurse_signups WHERE id = ? AND status = 'pending'").get(id);
+      if (!sgn) return back('Sign-up not found.');
+      if (f.do === 'decline') { db.prepare("UPDATE nurse_signups SET status = 'declined' WHERE id = ?").run(id); return back(`Declined ${sgn.email}.`); }
+      if (f.do === 'approve') {
+        if (db.prepare('SELECT 1 FROM nurses WHERE lower(email) = ? AND password_hash IS NOT NULL').get(sgn.email)) return back(`${sgn.email} already has a nurse login.`);
+        let nid = Number(f.nurse_id);
+        const existing = f.nurse_id !== 'new' && db.prepare('SELECT * FROM nurses WHERE id = ? AND password_hash IS NULL').get(nid);
+        if (existing) {
+          db.prepare("UPDATE nurses SET email = ?, phone = COALESCE(NULLIF(phone, ''), ?), password_hash = ?, session_version = session_version + 1, invite_token = NULL, invite_expires = NULL, active = 1 WHERE id = ?").run(sgn.email, sgn.phone, sgn.password_hash, nid);
+        } else {
+          nid = db.prepare('INSERT INTO nurses (name, phone, state, email, password_hash) VALUES (?, ?, ?, ?, ?)').run(sgn.name, sgn.phone, sgn.state, sgn.email, sgn.password_hash).lastInsertRowid;
+        }
+        db.prepare("UPDATE nurse_signups SET status = 'approved' WHERE id = ?").run(id);
+        const n = db.prepare('SELECT name FROM nurses WHERE id = ?').get(nid);
+        mailer.queueEmail({ to: sgn.email, kind: 'nurse-approved', subject: 'Your Nutris nurse account is ready',
+          text: `Hi ${sgn.name.split(' ')[0]},\n\nYour Nutris nurse account is confirmed. Sign in to see your exams, client details and directions:\n${appUrl(req)}/nurse/login\n\nQuestions? Call 661-362-8333.\n\nNutris Legal Nurse Consultants` });
+        return back(`Approved ${sgn.email} as ${n.name}.`);
+      }
+    }
+    return back('Nothing changed.');
+  }
   if (p === '/firms/new' && m === 'GET') return send(res, 200, V.firmEditPage({}));
   if (p === '/firms' && m === 'POST') {
     const f = cleanFirm(await readBody(req));

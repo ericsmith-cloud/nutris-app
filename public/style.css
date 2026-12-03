@@ -416,3 +416,34 @@ body.lp { background:#fff; }
   .drow { grid-template-columns: 1fr; gap: 6px; } .dside { align-items:flex-start; flex-direction: row; flex-wrap: wrap; }
   .dsum b { font-size: 20px; } .dsum div { flex-direction: column; gap: 0; padding: 8px 10px; }
 }
+
+/* ---------- accounts ---------- */
+.lp-signin hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.lp-have { color: #CFE9F5; font-size: 14px; text-align:center; margin: 12px 0 0; }
+.lp-have a { color: var(--blue); font-weight: 700; }
+.lp-acct { background: var(--bg); }
+.lp-acct .lp-h2 { text-align:center; margin-bottom: 8px; }
+.lp-acctsub { max-width: 620px; margin: 0 auto 28px !important; }
+.lp-acctgrid { display:grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.lp-acctcard { background:#fff; border-radius: 16px; padding: 26px; border-top: 5px solid var(--blue); box-shadow: 0 6px 20px rgba(11,23,32,.06); display:flex; flex-direction:column; }
+.lp-acctcard.nurse { border-top-color: var(--navy); }
+.lp-tag { align-self:flex-start; background: var(--bluebg); color: var(--teal); font-weight: 800; font-size: 12px; text-transform: uppercase; letter-spacing: .1em; padding: 4px 10px; border-radius: 999px; }
+.lp-acctcard.nurse .lp-tag { background: var(--navy); color: #fff; }
+.lp-acctcard h3 { font-size: 22px; color: var(--navy); margin: 12px 0 10px; }
+.lp-acctcard ul { margin: 0 0 20px; padding-left: 20px; color: var(--muted); line-height: 1.8; flex: 1; }
+.lp-acctbtns { display:flex; gap: 10px; flex-wrap: wrap; align-items:center; }
+.lp-acctbtns .lp-btn { margin-top: 0; }
+.lp-btn2 { display:inline-block; padding: 12px 24px; border-radius: 10px; border: 2px solid var(--navy); color: var(--navy); font-weight: 800; text-decoration:none; }
+.lp-btn2:hover { background: var(--navy); color:#fff; }
+.acctcta { margin-top: 16px; }
+.wide-login { max-width: 460px; }
+.acctcard .acct { display:flex; flex-wrap: wrap; align-items:center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
+.acctcard .acct .who { flex: 1 1 320px; } .acctcard .acct select { max-width: 280px; }
+.flist .frow { display:grid; grid-template-columns: 170px 1fr auto; gap: 14px; align-items:center; padding: 12px 4px; border-top: 1px solid var(--line); text-decoration:none; color: var(--text); }
+.flist .frow:first-child { border-top: 0; } .flist .frow:hover { background: var(--bluebg); }
+.frow.cx { opacity: .55; } .frow.cx b { text-decoration: line-through; }
+.fwhen { display:flex; flex-direction:column; } .fwhen span, .fmain span { color: var(--muted); font-size: 13px; }
+.fmain { display:flex; flex-direction:column; min-width: 0; }
+.fside { display:flex; gap: 6px; flex-wrap: wrap; justify-content:flex-end; }
+.mailbody { white-space: pre-wrap; font: 13px/1.5 ui-monospace, Menlo, monospace; background: var(--bg); padding: 10px; border-radius: 8px; max-width: 640px; }
+@media (max-width: 760px) { .lp-acctgrid { grid-template-columns: 1fr; } .flist .frow { grid-template-columns: 1fr; gap: 4px; } .fside { justify-content:flex-start; } }
