@@ -301,6 +301,11 @@ async function handle(req, res) {
   }
 
   const sess = readSession(parseCookies(req).ns);
+  // Front page for anyone not signed in: stats, booking form, a word from the owner.
+  if (p === '/' && m === 'GET' && !sess) {
+    const g = db.prepare('SELECT token FROM firms WHERE is_general = 1 AND active = 1 ORDER BY id LIMIT 1').get();
+    return send(res, 200, require('./lib/landing').landingPage({ token: g ? g.token : '', cssVersion: V.CSS_VERSION, officeEmail: V.OFFICE_EMAIL }));
+  }
   const isNurseArea = p === '/nurse' || p.startsWith('/nurse/');
   if (!sess) return redirect(res, isNurseArea ? '/nurse/login' : '/login');
 
