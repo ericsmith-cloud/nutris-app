@@ -404,15 +404,19 @@ async function handle(req, res) {
         ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 2), ...MISSING, ...MISSING),
     };
     // Month calendar: ?m=YYYY-MM, optional nurse and state filters.
-    const month = /^\d{4}-\d{2}$/.test(url.searchParams.get('m') || '') ? url.searchParams.get('m') : t.slice(0, 7);
-    const from = addDays(`${month}-01`, -7);
-    const to = addDays(`${month}-01`, 45);
+    // Calendar: v = month | week | day, d = the date in view (old ?m=YYYY-MM links still work).
+    const view = ['month', 'week', 'day'].includes(url.searchParams.get('v')) ? url.searchParams.get('v') : 'month';
+    const qd = url.searchParams.get('d') || '';
+    const qm = url.searchParams.get('m') || '';
+    const calDate = /^\d{4}-\d{2}-\d{2}$/.test(qd) ? qd : /^\d{4}-\d{2}$/.test(qm) ? `${qm}-01` : t;
+    const from = addDays(calDate, -45);
+    const to = addDays(calDate, 45);
     const fNurse = url.searchParams.get('nurse') || '';
     const fState = STATES.includes(url.searchParams.get('state')) ? url.searchParams.get('state') : '';
     let calRows = db.prepare(`${BOOKING_SELECT} WHERE b.dme_date BETWEEN ? AND ? ORDER BY b.dme_date, b.dme_time`).all(from, to);
     if (fNurse) calRows = calRows.filter((b) => b.nurse_name === fNurse);
     if (fState) calRows = calRows.filter((b) => b.state === fState);
-    data.cal = { month, rows: calRows, filters: { nurse: fNurse, state: fState,
+    data.cal = { view, date: calDate, rows: calRows, filters: { nurse: fNurse, state: fState,
       nurses: db.prepare('SELECT DISTINCT name FROM nurses WHERE active = 1 ORDER BY name').all().map((r) => r.name),
       states: db.prepare('SELECT DISTINCT state FROM bookings ORDER BY state').all().map((r) => r.state) } };
     return send(res, 200, V.todayPage(data, msg));
