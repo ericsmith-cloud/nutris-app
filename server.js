@@ -236,7 +236,7 @@ async function handle(req, res) {
     if (!passwordOk(f.password)) { noteFail(['staff:' + ip]); return send(res, 401, V.loginPage('Wrong password.')); }
     return redirect(res, '/', { 'Set-Cookie': sessionCookie(makeSession('s')) });
   }
-  if (p === '/logout') return redirect(res, '/login', { 'Set-Cookie': 'ns=; HttpOnly; Path=/; Max-Age=0' });
+  if (p === '/logout') return redirect(res, '/', { 'Set-Cookie': 'ns=; HttpOnly; Path=/; Max-Age=0' });
 
   // Public booking form for law firms (no login; each firm has its own link).
   let mm;
