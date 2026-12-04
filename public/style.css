@@ -488,3 +488,33 @@ body.lp { background:#fff; }
 @keyframes usLive { 0% { box-shadow: 0 0 0 0 rgba(46,232,122,.6); } 70% { box-shadow: 0 0 0 8px rgba(46,232,122,0); } 100% { box-shadow: 0 0 0 0 rgba(46,232,122,0); } }
 @media (prefers-reduced-motion: reduce) { .usg { animation: none; opacity: 1; } .usdot, .usring, .usbeam, .lp-live, .ustilt, .usfloor, .ussweep { animation: none; } .usring, .usbeam { opacity: 0; } .ussweep { display:none; } }
 @media (max-width: 640px) { .lp-mapcard { padding: 12px; } }
+
+/* ---------- wide one-line lists on Today ---------- */
+.wlist h2 { margin-bottom: 6px; }
+.lhead, .lrow { display:grid; grid-template-columns: 150px minmax(160px, 1.3fr) minmax(120px, 1fr) minmax(120px, .9fr) 330px; gap: 14px; align-items:center; }
+.lhead { padding: 4px 8px 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); border-bottom: 1px solid var(--line); }
+.lrow { padding: 8px; border-bottom: 1px solid var(--line); text-decoration:none; color: var(--text); font-size: 14px; }
+.lrow:hover { background: var(--bluebg); }
+.lrow > span { white-space: nowrap; overflow:hidden; text-overflow: ellipsis; min-width: 0; }
+.lwhen { color: var(--muted); } .lwhen b { color: var(--text); }
+.lclient { font-weight: 700; } .lfirm, .lplace { color: var(--muted); }
+.lplace .lang { color: #B45309; font-weight: 600; }
+.ltags { display:flex; gap: 6px; justify-content:flex-end; overflow: visible !important; }
+.ltags .pill, .ltags .chip { display:inline-block; white-space: nowrap; }
+.lmore summary { cursor:pointer; color: var(--teal); font-weight: 600; padding: 10px 8px 2px; list-style: none; }
+.lmore summary::-webkit-details-marker { display:none; }
+.lmore[open] summary { display:none; }
+@media (max-width: 900px) {
+  .lhead { display:none; }
+  .lrow { grid-template-columns: 1fr auto; grid-template-areas: "client tags" "when when" "firm place"; row-gap: 2px; }
+  .lclient { grid-area: client; } .lwhen { grid-area: when; } .lfirm { grid-area: firm; } .lplace { grid-area: place; } .ltags { grid-area: tags; }
+}
+
+/* live dots (lightweight: no filters) */
+.usg.live { opacity: 1; animation: none; }
+.usg.live .ldot { fill: #3DF08A; animation: usPop .6s cubic-bezier(.2,1.6,.4,1) both, usLiveTw 4s ease-in-out .6s infinite; transform-box: fill-box; transform-origin: center; }
+.usg.live .lhalo { fill: rgba(46,232,122,.22); animation: usHalo .6s ease-out both; transform-box: fill-box; transform-origin: center; }
+.usg.live .usring { animation: usRing 1.4s ease-out both; }
+.usg.live.out { transition: opacity .8s; opacity: 0; }
+@keyframes usHalo { from { transform: scale(0); } to { transform: scale(1); } }
+@keyframes usLiveTw { 0%, 100% { opacity: 1; } 50% { opacity: .65; } }
