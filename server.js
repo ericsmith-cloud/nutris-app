@@ -299,7 +299,7 @@ async function handle(req, res) {
     if (m === 'GET') return send(res, 200, V.requestPage(firm));
     if (m === 'POST') {
       const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
-      if (tooMany(ip)) return send(res, 429, V.requestPage(firm, {}, 'Too many requests from this connection. Please call 1-833-WE-DO-DMES.'));
+      if (tooMany(ip)) return send(res, 429, V.requestPage(firm, {}, 'Too many requests from this connection. Please call 1-833-WE-DO-DME’s.'));
       let parsed;
       try { parsed = parseMultipart(await readRaw(req, 2 * FIRM_FILE_MAX + 2 * MB), req.headers['content-type']); }
       catch (e) { return send(res, 413, V.requestPage(firm, {}, 'Those files are too large. Each file can be up to 15 MB.')); }
@@ -320,7 +320,7 @@ async function handle(req, res) {
     const f = await readBody(req);
     const email = String(f.email || '').trim().toLowerCase();
     const keys = ['firm:' + clientIp(), 'email:' + email];
-    if (tooManyFails(keys)) return send(res, 429, FV.firmLoginPage('Too many tries. Wait 15 minutes, or call 1-833-WE-DO-DMES.', email));
+    if (tooManyFails(keys)) return send(res, 429, FV.firmLoginPage('Too many tries. Wait 15 minutes, or call 1-833-WE-DO-DME’s.', email));
     const u = db.prepare("SELECT * FROM firm_users WHERE email = ? AND status IN ('pending', 'active')").get(email);
     if (!u || !checkPassword(f.password, u.password_hash)) { noteFail(keys); return send(res, 401, FV.firmLoginPage('That email and password do not match.', email)); }
     db.prepare("UPDATE firm_users SET last_login = datetime('now') WHERE id = ?").run(u.id);
@@ -333,12 +333,12 @@ async function handle(req, res) {
   if (p === '/firm/signup' && m === 'POST') {
     const f = await readBody(req);
     if (f.website) return send(res, 200, FV.signupDone('firm'));
-    if (tooMany(clientIp())) return send(res, 429, FV.firmSignupPage(f, 'Too many tries from this connection. Please call 1-833-WE-DO-DMES.'));
+    if (tooMany(clientIp())) return send(res, 429, FV.firmSignupPage(f, 'Too many tries from this connection. Please call 1-833-WE-DO-DME’s.'));
     const v = { firm_name: String(f.firm_name || '').trim().slice(0, 160), name: String(f.name || '').trim().slice(0, 120), email: String(f.email || '').trim().toLowerCase().slice(0, 200), phone: String(f.phone || '').trim().slice(0, 40) };
     if (!v.firm_name || !v.name || !EMAIL_RE.test(v.email)) return send(res, 400, FV.firmSignupPage(v, 'Please fill in your firm, name and a valid email.'));
     if (String(f.password || '').length < 8) return send(res, 400, FV.firmSignupPage(v, 'Use a password of at least 8 characters.'));
     if (f.password !== f.password2) return send(res, 400, FV.firmSignupPage(v, 'The two passwords do not match.'));
-    if (db.prepare('SELECT 1 FROM firm_users WHERE email = ?').get(v.email)) return send(res, 400, FV.firmSignupPage(v, 'There is already an account for that email. Sign in instead, or call 1-833-WE-DO-DMES.'));
+    if (db.prepare('SELECT 1 FROM firm_users WHERE email = ?').get(v.email)) return send(res, 400, FV.firmSignupPage(v, 'There is already an account for that email. Sign in instead, or call 1-833-WE-DO-DME’s.'));
     db.prepare('INSERT INTO firm_users (name, email, phone, firm_name, password_hash) VALUES (?, ?, ?, ?, ?)').run(v.name, v.email, v.phone || null, v.firm_name, hashPassword(f.password));
     return send(res, 200, FV.signupDone('firm'));
   }
@@ -346,7 +346,7 @@ async function handle(req, res) {
   if (p === '/nurse/signup' && m === 'POST') {
     const f = await readBody(req);
     if (f.website) return send(res, 200, FV.signupDone('nurse'));
-    if (tooMany(clientIp())) return send(res, 429, FV.nurseSignupPage(f, 'Too many tries from this connection. Please call 1-833-WE-DO-DMES.'));
+    if (tooMany(clientIp())) return send(res, 429, FV.nurseSignupPage(f, 'Too many tries from this connection. Please call 1-833-WE-DO-DME’s.'));
     const v = { name: String(f.name || '').trim().slice(0, 120), email: String(f.email || '').trim().toLowerCase().slice(0, 200), phone: String(f.phone || '').trim().slice(0, 40), state: STATES.includes(f.state) ? f.state : '' };
     if (!v.name || !EMAIL_RE.test(v.email) || !v.phone || !v.state) return send(res, 400, FV.nurseSignupPage(v, 'Please fill in every field.'));
     if (String(f.password || '').length < 8) return send(res, 400, FV.nurseSignupPage(v, 'Use a password of at least 8 characters.'));
@@ -780,7 +780,7 @@ async function handle(req, res) {
         db.prepare('UPDATE bookings SET firm_id = ? WHERE firm_id IS NULL AND (firm_user_id = ? OR lower(requested_email) = lower(?))').run(firmId, id, u.email);
         const firm = db.prepare('SELECT name FROM firms WHERE id = ?').get(firmId);
         mailer.queueEmail({ to: u.email, kind: 'account-approved', subject: 'Your Nutris account is ready',
-          text: `Hi ${u.name.split(' ')[0]},\n\nYour Nutris account for ${firm.name} is confirmed. Sign in to book nurses, track every exam and upload letters:\n${appUrl(req)}/firm/login\n\nQuestions? Call 1-833-WE-DO-DMES or reply to this email.\n\nNutris Legal Nurse Consultants` });
+          text: `Hi ${u.name.split(' ')[0]},\n\nYour Nutris account for ${firm.name} is confirmed. Sign in to book nurses, track every exam and upload letters:\n${appUrl(req)}/firm/login\n\nQuestions? Call 1-833-WE-DO-DME’s or reply to this email.\n\nNutris Legal Nurse Consultants` });
         return back(`Approved ${u.email} for ${firm.name}.`);
       }
     } else {
@@ -799,7 +799,7 @@ async function handle(req, res) {
         db.prepare("UPDATE nurse_signups SET status = 'approved' WHERE id = ?").run(id);
         const n = db.prepare('SELECT name FROM nurses WHERE id = ?').get(nid);
         mailer.queueEmail({ to: sgn.email, kind: 'nurse-approved', subject: 'Your Nutris nurse account is ready',
-          text: `Hi ${sgn.name.split(' ')[0]},\n\nYour Nutris nurse account is confirmed. Sign in to see your exams, client details and directions:\n${appUrl(req)}/nurse/login\n\nQuestions? Call 1-833-WE-DO-DMES.\n\nNutris Legal Nurse Consultants` });
+          text: `Hi ${sgn.name.split(' ')[0]},\n\nYour Nutris nurse account is confirmed. Sign in to see your exams, client details and directions:\n${appUrl(req)}/nurse/login\n\nQuestions? Call 1-833-WE-DO-DME’s.\n\nNutris Legal Nurse Consultants` });
         return back(`Approved ${sgn.email} as ${n.name}.`);
       }
     }
