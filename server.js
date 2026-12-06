@@ -61,7 +61,9 @@ function formBooking(f, files, { lawFirm, firmId, firmUserId = null }) {
   b.demand_status = has('demand') ? 'Received' : (b.demand_status === "Won't have it" ? b.demand_status : "Don't have it yet");
   b.response_status = has('response') ? 'Received' : (b.response_status === "Won't have it" ? b.response_status : "Don't have it yet");
   delete b.firm_user_id;
+  b.client_sms_ok = 0; // only staff can record that the client agreed
   const id = insertBooking(b);
+  if (f.sms_consent && b.requested_phone) db.prepare("UPDATE bookings SET requested_sms_at = datetime('now') WHERE id = ?").run(id);
   if (firmUserId) db.prepare('UPDATE bookings SET firm_user_id = ? WHERE id = ?').run(firmUserId, id);
   for (const k of ['demand', 'response']) saveDoc(id, k, files[`${k}_file`], FIRM_FILE_MAX, 'firm');
   return { id, b };
@@ -206,6 +208,8 @@ function cleanBooking(f) {
     report_received: f.report_received ? 1 : 0,
     invoice_number: f.invoice_number?.trim() || null,
     client_email: EMAIL_RE.test((f.client_email || '').trim()) ? f.client_email.trim() : null,
+    requested_phone: f.requested_phone?.trim() || null,
+    client_sms_ok: f.client_sms_ok ? 1 : 0,
     nurse_notes: f.nurse_notes?.trim() || null,
     folder_sent: f.folder_sent ? 1 : 0,
     marked_complete: f.marked_complete ? 1 : 0,
@@ -248,7 +252,7 @@ function candidates(b) {
 
 const BOOKING_COLS = ['dme_date', 'dme_time', 'law_firm', 'requested_by', 'requested_email', 'client_name', 'client_phone', 'address', 'city', 'state', 'doctor',
   'demand_status', 'response_status', 'client_called', 'summary_sent', 'cancelled', 'notes', 'firm_id', 'source',
-  'date_received', 'language', 'fee', 'missing_info', 'invoice_approved', 'report_received', 'invoice_number', 'nurse_id', 'client_email', 'nurse_notes', 'folder_sent', 'marked_complete', 'nurse_paid'];
+  'date_received', 'language', 'fee', 'missing_info', 'invoice_approved', 'report_received', 'invoice_number', 'nurse_id', 'client_email', 'nurse_notes', 'folder_sent', 'marked_complete', 'nurse_paid', 'requested_phone', 'client_sms_ok'];
 function insertBooking(b) {
   const row = Object.fromEntries(BOOKING_COLS.map((c) => [c, b[c] ?? null]));
   row.source = b.source || 'staff';
@@ -342,6 +346,8 @@ async function handle(req, res) {
     db.prepare('INSERT INTO firm_users (name, email, phone, firm_name, password_hash) VALUES (?, ?, ?, ?, ?)').run(v.name, v.email, v.phone || null, v.firm_name, hashPassword(f.password));
     return send(res, 200, FV.signupDone('firm'));
   }
+  if (p === '/privacy' && m === 'GET') return send(res, 200, require('./lib/legal').privacyPage(V.CSS_VERSION, V.OFFICE_EMAIL));
+  if (p === '/terms' && m === 'GET') return send(res, 200, require('./lib/legal').termsPage(V.CSS_VERSION, V.OFFICE_EMAIL));
   if (p === '/nurse/signup' && m === 'GET') return send(res, 200, FV.nurseSignupPage());
   if (p === '/nurse/signup' && m === 'POST') {
     const f = await readBody(req);
@@ -353,7 +359,7 @@ async function handle(req, res) {
     if (f.password !== f.password2) return send(res, 400, FV.nurseSignupPage(v, 'The two passwords do not match.'));
     if (db.prepare('SELECT 1 FROM nurses WHERE lower(email) = ? AND password_hash IS NOT NULL').get(v.email)) return send(res, 400, FV.nurseSignupPage(v, 'You already have an account. Sign in instead.'));
     db.prepare("DELETE FROM nurse_signups WHERE email = ? AND status = 'pending'").run(v.email);
-    db.prepare('INSERT INTO nurse_signups (name, email, phone, state, password_hash) VALUES (?, ?, ?, ?, ?)').run(v.name, v.email, v.phone, v.state, hashPassword(f.password));
+    db.prepare('INSERT INTO nurse_signups (name, email, phone, state, password_hash, sms_consent) VALUES (?, ?, ?, ?, ?, ?)').run(v.name, v.email, v.phone, v.state, hashPassword(f.password), f.sms_consent ? 1 : 0);
     return send(res, 200, FV.signupDone('nurse'));
   }
 
@@ -416,7 +422,7 @@ async function handle(req, res) {
       let parsed;
       try { parsed = parseMultipart(await readRaw(req, 2 * FIRM_FILE_MAX + 2 * MB), req.headers['content-type']); }
       catch (e) { return send(res, 413, FV.firmBookPage(user, firm, {}, 'Those files are too large. Each file can be up to 15 MB.')); }
-      const f = { ...parsed.fields, requested_by: user.name, requested_email: user.email };
+      const f = { ...parsed.fields, requested_by: user.name, requested_email: user.email, requested_phone: parsed.fields.requested_phone || user.phone || '' };
       const r = formBooking(f, parsed.files, { lawFirm: firm ? firm.name : user.firm_name, firmId: firm ? firm.id : null, firmUserId: user.id });
       if (r.error) return send(res, 400, FV.firmBookPage(user, firm, parsed.fields, r.error));
       sendRequestEmail(req, r.id, r.b);
@@ -611,7 +617,7 @@ async function handle(req, res) {
     const f = await readBody(req);
     const nurse = b.nurse_id ? db.prepare('SELECT * FROM nurses WHERE id = ?').get(b.nurse_id) : null;
     const who = ['firm', 'nurse', 'client'].includes(f.to) ? f.to : '';
-    const c = { firm: { email: b.requested_email, phone: '' }, nurse: { email: nurse && nurse.email, phone: nurse && nurse.phone }, client: { email: b.client_email, phone: b.client_phone } }[who];
+    const c = { firm: { email: b.requested_email, phone: b.requested_sms_at ? b.requested_phone : '' }, nurse: { email: nurse && nurse.email, phone: nurse && nurse.sms_consent_at ? nurse.phone : '' }, client: { email: b.client_email, phone: b.client_sms_ok ? b.client_phone : '' } }[who];
     const back = (t) => redirect(res, `/bookings/${id}?msg=${encodeURIComponent(t)}#needs`);
     if (!c) return back('Choose who to remind.');
     const label = { firm: 'law firm', nurse: 'nurse', client: 'client' }[who];
@@ -669,7 +675,7 @@ async function handle(req, res) {
         address=:address, city=:city, state=:state, doctor=:doctor, demand_status=:demand_status, response_status=:response_status, client_called=:client_called,
         summary_sent=:summary_sent, cancelled=:cancelled, notes=:notes, date_received=:date_received, language=:language, fee=:fee, missing_info=:missing_info,
         invoice_approved=:invoice_approved, report_received=:report_received, invoice_number=:invoice_number, client_email=:client_email, nurse_notes=:nurse_notes,
-        folder_sent=:folder_sent, marked_complete=:marked_complete, nurse_paid=:nurse_paid WHERE id=:id`).run({ ...c, id });
+        folder_sent=:folder_sent, marked_complete=:marked_complete, nurse_paid=:nurse_paid, requested_phone=:requested_phone, client_sms_ok=:client_sms_ok WHERE id=:id`).run({ ...c, id });
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Saved.')}`);
     }
   }
@@ -820,6 +826,7 @@ async function handle(req, res) {
         } else {
           nid = db.prepare('INSERT INTO nurses (name, phone, state, email, password_hash) VALUES (?, ?, ?, ?, ?)').run(sgn.name, sgn.phone, sgn.state, sgn.email, sgn.password_hash).lastInsertRowid;
         }
+        if (sgn.sms_consent) db.prepare("UPDATE nurses SET sms_consent_at = datetime('now') WHERE id = ?").run(nid);
         db.prepare("UPDATE nurse_signups SET status = 'approved' WHERE id = ?").run(id);
         const n = db.prepare('SELECT name FROM nurses WHERE id = ?').get(nid);
         mailer.queueEmail({ to: sgn.email, kind: 'nurse-approved', subject: 'Your Nutris nurse account is ready',

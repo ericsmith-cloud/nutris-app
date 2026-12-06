@@ -559,3 +559,18 @@ body.lp { background:#fff; }
 .rhist { list-style: none; padding: 0; margin: 0; font-size: 14px; } .rhist li { padding: 4px 0; border-top: 1px solid var(--line); }
 .rch label { flex-direction: row !important; margin: 0; }
 .rch input[type=radio] { width: auto; margin: 0; accent-color: var(--teal); }
+
+/* text opt-in + legal pages */
+.lp-sms { display:flex; gap: 10px; align-items:flex-start; margin-top: 12px; color: #CFE9F5; font-size: 12.5px; line-height: 1.45; cursor: pointer; }
+.lp-sms input { width: 18px !important; height: 18px; margin-top: 2px; flex-shrink: 0; accent-color: var(--blue); padding: 0 !important; }
+.lp-sms a { color: var(--blue); }
+.smsbox { display:flex !important; flex-direction: row !important; gap: 10px; align-items:flex-start; font-size: 13px; font-weight: 400 !important; color: var(--muted); line-height: 1.45; }
+.smsbox input { width: 18px !important; height: 18px; margin-top: 2px; flex-shrink: 0; }
+body.legal { background: #fff; }
+.legalnav { display:flex; gap: 18px; } .legalnav a { color: var(--navy); font-weight: 600; text-decoration:none; }
+.legalbody { max-width: 760px; margin: 0 auto; padding: 36px 22px 60px; line-height: 1.65; font-size: 16px; }
+.legalbody h1 { color: var(--navy); margin-bottom: 4px; } .legalbody h2 { color: var(--navy); margin-top: 30px; font-size: 21px; }
+.legal .lp-foot { padding: 22px 0; font-size: 14px; }
+.lp-form .lp-sms { display:flex !important; flex-direction: row !important; }
+.lp-form .lp-sms input[type=checkbox] { width: 18px !important; min-width: 18px; height: 18px; padding: 0 !important; border-radius: 4px; }
+.lp-form .lp-sms span { flex: 1; }
