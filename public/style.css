@@ -518,3 +518,7 @@ body.lp { background:#fff; }
 .usg.live.out { transition: opacity .8s; opacity: 0; }
 @keyframes usHalo { from { transform: scale(0); } to { transform: scale(1); } }
 @keyframes usLiveTw { 0%, 100% { opacity: 1; } 50% { opacity: .65; } }
+
+.lp-fast { margin: 16px 0 0; text-align:center; color:#fff; font-weight: 800; font-size: 17px; letter-spacing: .01em; }
+.lp-fast span { color: var(--blue); }
+.lp-fast + .lp-btn { margin-top: 10px; }
