@@ -522,3 +522,12 @@ body.lp { background:#fff; }
 .lp-fast { margin: 16px 0 0; text-align:center; color:#fff; font-weight: 800; font-size: 17px; letter-spacing: .01em; }
 .lp-fast span { color: var(--blue); }
 .lp-fast + .lp-btn { margin-top: 10px; }
+.lp-phone, .lp-signin summary { white-space: nowrap; }
+@media (max-width: 520px) {
+  .lp-topin { gap: 8px; }
+  .lp-actions { gap: 8px; }
+  .lp-logo img { height: 30px; }
+  .lp-phone { font-size: 14px; letter-spacing: 0; }
+  .lp-signin summary { padding: 7px 11px; font-size: 14px; }
+}
+@media (max-width: 360px) { .lp-phone { font-size: 12.5px; } }
