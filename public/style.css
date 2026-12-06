@@ -531,3 +531,31 @@ body.lp { background:#fff; }
   .lp-signin summary { padding: 7px 11px; font-size: 14px; }
 }
 @media (max-width: 360px) { .lp-phone { font-size: 12.5px; } }
+
+/* ---------- What's still needed + reminders ---------- */
+.needs h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 6px; }
+.ngrid { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+.ngroup ul { list-style: none; margin: 0; padding: 0; }
+.ngroup li { display:flex; gap: 8px; align-items:center; padding: 3px 0; font-size: 14px; }
+.ngroup li span { width: 20px; height: 20px; border-radius: 50%; display:inline-grid; place-items:center; font-size: 11px; font-weight: 800; flex-shrink: 0; }
+.ngroup li.ok { color: var(--muted); } .ngroup li.ok span { background: var(--okbg); color: var(--ok); }
+.ngroup li.miss { font-weight: 600; } .ngroup li.miss span { background: #FCE8E6; color: #A50E0E; }
+.rhead { margin-top: 18px !important; }
+.rsends { display:flex; flex-direction:column; gap: 8px; }
+.rsend { border: 1px solid var(--line); border-radius: 10px; }
+.rsend > summary, .rsend.off { display:flex; align-items:center; gap: 10px; padding: 8px 10px; cursor: pointer; list-style: none; flex-wrap: wrap; }
+.rsend > summary::-webkit-details-marker { display:none; }
+.rsend.off { cursor: default; opacity: .7; }
+.rbtn { background: var(--navy); color:#fff; font-weight: 700; font-size: 14px; padding: 6px 14px; border-radius: 8px; }
+.rsend[open] .rbtn { background: var(--teal); }
+.rcount { background: #FCE8E6; color: #A50E0E; font-weight: 700; font-size: 12px; padding: 2px 8px; border-radius: 999px; }
+.rform { padding: 4px 12px 12px; display:flex; flex-direction:column; gap: 8px; }
+.rch { display:flex; gap: 16px; flex-wrap: wrap; font-size: 14px; } .rch label { display:flex; gap: 6px; align-items:center; font-weight: 600; }
+.rform textarea, .rform input[name=subject] { width: 100%; font: inherit; font-size: 14px; }
+.rform .rsubj { font-size: 12px; color: var(--muted); font-weight: 600; display:flex; flex-direction:column; gap: 3px; }
+.rform:has(input[value=text]:checked) .rbody-email, .rform:has(input[value=text]:checked) .rsubj { display:none; }
+.rform:not(:has(input[value=text]:checked)) .rbody-text { display:none; }
+.rform button { align-self:flex-start; }
+.rhist { list-style: none; padding: 0; margin: 0; font-size: 14px; } .rhist li { padding: 4px 0; border-top: 1px solid var(--line); }
+.rch label { flex-direction: row !important; margin: 0; }
+.rch input[type=radio] { width: auto; margin: 0; accent-color: var(--teal); }

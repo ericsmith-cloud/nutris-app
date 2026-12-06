@@ -604,6 +604,29 @@ async function handle(req, res) {
     db.prepare("UPDATE bookings SET client_called = 1, client_called_at = datetime('now') WHERE id = ?").run(Number(mm[1]));
     return redirect(res, `/?msg=${encodeURIComponent('Prep call marked done.')}`);
   }
+  if ((mm = p.match(/^\/bookings\/(\d+)\/remind$/)) && m === 'POST') {
+    const id = Number(mm[1]);
+    const b = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(id);
+    if (!b) return redirect(res, '/bookings');
+    const f = await readBody(req);
+    const nurse = b.nurse_id ? db.prepare('SELECT * FROM nurses WHERE id = ?').get(b.nurse_id) : null;
+    const who = ['firm', 'nurse', 'client'].includes(f.to) ? f.to : '';
+    const c = { firm: { email: b.requested_email, phone: '' }, nurse: { email: nurse && nurse.email, phone: nurse && nurse.phone }, client: { email: b.client_email, phone: b.client_phone } }[who];
+    const back = (t) => redirect(res, `/bookings/${id}?msg=${encodeURIComponent(t)}#needs`);
+    if (!c) return back('Choose who to remind.');
+    const label = { firm: 'law firm', nurse: 'nurse', client: 'client' }[who];
+    if (f.channel === 'text') {
+      const body = String(f.text_body || '').trim().slice(0, 480);
+      if (!c.phone || !body) return back('No phone number or message to text.');
+      mailer.queueText({ to: c.phone, text: body, kind: 'reminder', bookingId: id, recipient: who });
+      return back(`Text to the ${label} saved. Texts send once a texting service is connected.`);
+    }
+    const body = String(f.email_body || '').trim().slice(0, 8000);
+    const subject = String(f.subject || '').trim().slice(0, 200) || `Nutris: ${b.client_name}`;
+    if (!c.email || !body) return back('No email address or message to send.');
+    mailer.queueEmail({ to: c.email, subject, text: body, kind: 'reminder', bookingId: id, recipient: who });
+    return back(mailer.enabled() ? `Email sent to the ${label}.` : `Email to the ${label} saved. It goes out once email is set up (App Password on Render).`);
+  }
   if ((mm = p.match(/^\/bookings\/(\d+)(\/(assign|unassign|docs))?$/))) {
     const id = Number(mm[1]);
     const b = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(id);
@@ -614,7 +637,8 @@ async function handle(req, res) {
       const notes = db.prepare(NOTE_SELECT + ' WHERE x.booking_id = ? ORDER BY x.created_at').all(id);
       db.prepare("UPDATE exam_notes SET read_at = datetime('now') WHERE booking_id = ? AND author = 'nurse' AND read_at IS NULL").run(id);
       V.setUnread(db.prepare("SELECT COUNT(*) c FROM exam_notes WHERE author = 'nurse' AND read_at IS NULL").get().c);
-      return send(res, 200, V.bookingPage(b, nurse, candidates(b), msg, docs, notes));
+      const reminders = db.prepare("SELECT * FROM outbox WHERE booking_id = ? AND kind = 'reminder' ORDER BY id DESC LIMIT 30").all(id);
+      return send(res, 200, V.bookingPage(b, nurse, candidates(b), msg, docs, notes, reminders));
     }
     if (m === 'POST' && mm[3] === 'assign') {
       const f = await readBody(req);
