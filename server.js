@@ -611,6 +611,16 @@ async function handle(req, res) {
     db.prepare("UPDATE bookings SET client_called = 1, client_called_at = datetime('now') WHERE id = ?").run(Number(mm[1]));
     return redirect(res, `/?msg=${encodeURIComponent('Prep call marked done.')}`);
   }
+  if ((mm = p.match(/^\/bookings\/(\d+)\/everyone$/)) && m === 'POST') {
+    const id = Number(mm[1]);
+    const b = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(id);
+    if (!b) return redirect(res, '/bookings');
+    const nurse = b.nurse_id ? db.prepare('SELECT * FROM nurses WHERE id = ?').get(b.nurse_id) : null;
+    const list = auto.everyoneEmails(b, nurse);
+    list.forEach((e) => mailer.queueEmail({ to: e.to, subject: e.subject, text: e.text, kind: 'reminder', bookingId: id, recipient: e.who }));
+    const names = list.map((e) => ({ firm: 'law firm', nurse: 'nurse', client: 'client' }[e.who]));
+    return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(list.length ? `Emailed the ${names.join(', ')}.` : 'No email addresses on file to send to.')}#needs`);
+  }
   if ((mm = p.match(/^\/bookings\/(\d+)\/remind$/)) && m === 'POST') {
     const id = Number(mm[1]);
     const b = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(id);
@@ -796,6 +806,7 @@ async function handle(req, res) {
   if (p === '/automations') {
     if (m === 'POST') {
       const f = await readBody(req);
+      if (f.auto_on && !auto.getSettings().on) auto.setSetting('auto_since', new Date().toISOString().slice(0, 19).replace('T', ' '));
       auto.setSetting('auto_on', f.auto_on ? 1 : 0);
       auto.setSetting('auto_test', f.auto_test ? 1 : 0);
       auto.RULES.forEach((r) => auto.setSetting('rule_' + r.key, f['rule_' + r.key] ? 1 : 0));

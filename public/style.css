@@ -586,3 +586,6 @@ body.legal { background: #fff; }
 .aswitch input:checked + .aslider::after { transform: translateX(18px); }
 .aswitch input:focus-visible + .aslider { outline: 3px solid rgba(0,175,239,.5); }
 .aswitch strong { display:block; font-size: 15px; } .aswitch em { display:block; font-style: normal; color: var(--muted); font-size: 13px; }
+
+.everyone { display:flex; align-items:center; gap: 12px; flex-wrap: wrap; margin: 16px 0 4px; padding: 12px; background: var(--bluebg); border-radius: 10px; }
+.everyone .btn[disabled] { opacity: .5; cursor: not-allowed; }
