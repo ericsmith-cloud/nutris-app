@@ -9,6 +9,7 @@ const V = require('./lib/views');
 const NV = require('./lib/nurseviews');
 const FV = require('./lib/firmviews');
 const mailer = require('./lib/mailer');
+const auto = require('./lib/auto');
 const { STATES, DOC_STATUSES, MISSING, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
 const { readRaw, parseMultipart } = require('./lib/multipart');
 const { readNurses, readFirms, readBookings } = require('./lib/importer');
@@ -651,7 +652,8 @@ async function handle(req, res) {
       const n = db.prepare('SELECT * FROM nurses WHERE id = ?').get(Number(f.nurse_id));
       if (!n) return redirect(res, `/bookings/${id}`);
       db.prepare('UPDATE bookings SET nurse_id = ?, client_called = 0 WHERE id = ?').run(n.id, id);
-      return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(`${n.name} assigned. Let the client know who their nurse is.`)}`);
+      const autoSent = auto.onAssign(id, appUrl(req));
+      return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(`${n.name} assigned.${autoSent ? ` ${autoSent} automatic message${autoSent > 1 ? 's' : ''} queued.` : ' Let the client know who their nurse is.'}`)}`);
     }
     if (m === 'POST' && mm[3] === 'docs') {
       let parsed;
@@ -790,6 +792,19 @@ async function handle(req, res) {
     const firms = db.prepare('SELECT * FROM firms WHERE active = 1 OR is_general = 0 ORDER BY is_general DESC, name').all();
     const users = db.prepare("SELECT u.*, f.name AS firm FROM firm_users u LEFT JOIN firms f ON f.id = u.firm_id WHERE u.status != 'declined' ORDER BY u.status = 'pending' DESC, u.created_at DESC").all();
     return send(res, 200, V.firmsPage(firms, base, msg, accountsHtml() + FV.firmUsersCard(users)));
+  }
+  if (p === '/automations') {
+    if (m === 'POST') {
+      const f = await readBody(req);
+      auto.setSetting('auto_on', f.auto_on ? 1 : 0);
+      auto.setSetting('auto_test', f.auto_test ? 1 : 0);
+      auto.RULES.forEach((r) => auto.setSetting('rule_' + r.key, f['rule_' + r.key] ? 1 : 0));
+      let note = 'Saved.';
+      if (f.run) { const n = auto.runTimed(appUrl(req), true); note = `Saved. Ran the timed rules: ${n} message${n === 1 ? '' : 's'} queued.`; }
+      return redirect(res, `/automations?msg=${encodeURIComponent(note)}`);
+    }
+    const recent = db.prepare("SELECT * FROM outbox WHERE kind = 'auto' ORDER BY id DESC LIMIT 100").all();
+    return send(res, 200, FV.automationsPage(auto.getSettings(), auto.RULES, recent, mailer.enabled(), msg));
   }
   if (p === '/emails' && m === 'GET') return send(res, 200, FV.outboxPage(db.prepare('SELECT * FROM outbox ORDER BY id DESC LIMIT 300').all(), mailer.enabled()));
   if ((mm = p.match(/^\/accounts\/(firm|nurse)\/(\d+)$/)) && m === 'POST') {
@@ -981,6 +996,7 @@ async function handle(req, res) {
   return send(res, 404, V.notFound());
 }
 
+auto.start(process.env.APP_URL || 'https://nutris-app.onrender.com');
 http.createServer((req, res) => {
   handle(req, res).catch((err) => {
     console.error(err);

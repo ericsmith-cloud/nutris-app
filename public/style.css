@@ -574,3 +574,15 @@ body.legal { background: #fff; }
 .lp-form .lp-sms { display:flex !important; flex-direction: row !important; }
 .lp-form .lp-sms input[type=checkbox] { width: 18px !important; min-width: 18px; height: 18px; padding: 0 !important; border-radius: 4px; }
 .lp-form .lp-sms span { flex: 1; }
+
+/* automatic messages switches */
+.aform { display:flex; flex-direction:column; gap: 10px; margin-top: 10px; }
+.aform h3 { margin: 12px 0 0; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.aswitch { display:flex !important; flex-direction: row !important; align-items:flex-start; gap: 12px; cursor:pointer; font-weight: 400 !important; }
+.aswitch input { position:absolute; opacity: 0; width: 1px; height: 1px; }
+.aslider { flex-shrink: 0; width: 42px; height: 24px; border-radius: 999px; background: #C9D1D9; position: relative; transition: background .2s; margin-top: 1px; }
+.aslider::after { content:''; position:absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background:#fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .2s; }
+.aswitch input:checked + .aslider { background: var(--teal); }
+.aswitch input:checked + .aslider::after { transform: translateX(18px); }
+.aswitch input:focus-visible + .aslider { outline: 3px solid rgba(0,175,239,.5); }
+.aswitch strong { display:block; font-size: 15px; } .aswitch em { display:block; font-style: normal; color: var(--muted); font-size: 13px; }
