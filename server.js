@@ -33,6 +33,8 @@ function saveDoc(bookingId, kind, file, max, by) {
   return clean;
 }
 
+const HELP_HITS = new Map(); // help chat: questions per address in the last 10 minutes
+
 // The app's public address, for links in emails.
 function appUrl(req) {
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, '');
@@ -346,6 +348,21 @@ async function handle(req, res) {
     if (db.prepare('SELECT 1 FROM firm_users WHERE email = ?').get(v.email)) return send(res, 400, FV.firmSignupPage(v, 'There is already an account for that email. Sign in instead, or call 1-833-WE-DO-DME’s.'));
     db.prepare('INSERT INTO firm_users (name, email, phone, firm_name, password_hash) VALUES (?, ?, ?, ?, ?)').run(v.name, v.email, v.phone || null, v.firm_name, hashPassword(f.password));
     return send(res, 200, FV.signupDone('firm'));
+  }
+  if (p === '/help/ask' && m === 'POST') {
+    const ip = clientIp();
+    const now = Date.now();
+    const hits = (HELP_HITS.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+    if (hits.length >= 30) return send(res, 429, JSON.stringify({ answer: 'Too many questions in a short time. Please try again in a few minutes, or call 1-833-WE-DO-DME’s.' }), { 'Content-Type': 'application/json; charset=utf-8' });
+    hits.push(now); HELP_HITS.set(ip, hits);
+    let j = {};
+    try { j = JSON.parse((await readRaw(req, 20000)).toString('utf8') || '{}'); } catch (e) { j = {}; }
+    const hs = readSession(parseCookies(req).ns);
+    const aud = hs && hs.role === 's' ? 'office' : hs && hs.role === 'n' ? 'nurse' : ['firm', 'public'].includes(j.aud) ? j.aud : 'public';
+    const q = String(j.q || '').slice(0, 400);
+    if (!q.trim()) return send(res, 400, JSON.stringify({ answer: 'Type a question.' }), { 'Content-Type': 'application/json; charset=utf-8' });
+    const out = await require('./lib/help').answer(aud, q, Array.isArray(j.history) ? j.history.slice(-6) : []);
+    return send(res, 200, JSON.stringify(out), { 'Content-Type': 'application/json; charset=utf-8' });
   }
   if (p === '/privacy' && m === 'GET') return send(res, 200, require('./lib/legal').privacyPage(V.CSS_VERSION, V.OFFICE_EMAIL));
   if (p === '/terms' && m === 'GET') return send(res, 200, require('./lib/legal').termsPage(V.CSS_VERSION, V.OFFICE_EMAIL));
