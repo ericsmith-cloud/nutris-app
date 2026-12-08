@@ -366,8 +366,9 @@ async function handle(req, res) {
   }
   if (p === '/privacy' && m === 'GET') return send(res, 200, require('./lib/legal').privacyPage(V.CSS_VERSION, V.OFFICE_EMAIL));
   if (p === '/terms' && m === 'GET') return send(res, 200, require('./lib/legal').termsPage(V.CSS_VERSION, V.OFFICE_EMAIL));
-  if (p === '/nurse/signup' && m === 'GET') return send(res, 200, FV.nurseSignupPage());
-  if (p === '/nurse/signup' && m === 'POST') {
+  // Nurses don't sign themselves up: the office creates their login with a temporary password.
+  if (p === '/nurse/signup') return redirect(res, '/nurse/login');
+  if (p === '/nurse/signup-disabled' && m === 'POST') {
     const f = await readBody(req);
     if (f.website) return send(res, 200, FV.signupDone('nurse'));
     if (tooMany(clientIp())) return send(res, 429, FV.nurseSignupPage(f, 'Too many tries from this connection. Please call 1-833-WE-DO-DME’s.'));
@@ -395,8 +396,9 @@ async function handle(req, res) {
       if (pend && checkPassword(f.password, pend.password_hash)) return send(res, 200, FV.nursePending());
     }
     if (!n || !checkPassword(f.password, n.password_hash)) { noteFail(keys); return send(res, 401, NV.loginPage('That email and password do not match.', email)); }
+    if (n.must_change && n.temp_expires && n.temp_expires < new Date().toISOString()) return send(res, 401, NV.loginPage('That temporary password has expired. Ask the Nutris office for a new one: 1-833-WE-DO-DME’s.', email));
     db.prepare("UPDATE nurses SET last_login = datetime('now') WHERE id = ?").run(n.id);
-    return redirect(res, '/nurse', { 'Set-Cookie': sessionCookie(makeSession('n', n.id, n.session_version)) });
+    return redirect(res, n.must_change ? '/nurse/password' : '/nurse', { 'Set-Cookie': sessionCookie(makeSession('n', n.id, n.session_version)) });
   }
   if ((mm = p.match(/^\/nurse\/invite\/([A-Za-z0-9_-]{20,64})$/))) {
     const n = db.prepare("SELECT * FROM nurses WHERE invite_token = ? AND invite_expires > ? AND active = 1").get(sha(mm[1]), new Date().toISOString());
@@ -481,6 +483,20 @@ async function handle(req, res) {
   if (sess.role === 'n') {
     const nurse = db.prepare('SELECT * FROM nurses WHERE id = ? AND active = 1 AND password_hash IS NOT NULL').get(sess.nurseId);
     if (!nurse || nurse.session_version !== sess.ver) return redirect(res, '/nurse/login', { 'Set-Cookie': 'ns=; HttpOnly; Path=/; Max-Age=0' });
+    // First sign-in with a temporary password: she must choose her own before anything else.
+    if (nurse.must_change || p === '/nurse/password') {
+      if (p !== '/nurse/password') return redirect(res, '/nurse/password');
+      if (m === 'GET') return send(res, 200, NV.setPasswordPage(nurse));
+      if (m === 'POST') {
+        const f = await readBody(req);
+        const pw = String(f.password || '');
+        if (pw.length < 8) return send(res, 400, NV.setPasswordPage(nurse, 'Use at least 8 characters.'));
+        if (pw !== f.password2) return send(res, 400, NV.setPasswordPage(nurse, 'The two passwords do not match.'));
+        if (checkPassword(pw, nurse.password_hash)) return send(res, 400, NV.setPasswordPage(nurse, 'Choose a new password, not the temporary one.'));
+        db.prepare('UPDATE nurses SET password_hash = ?, must_change = 0, temp_expires = NULL, session_version = session_version + 1 WHERE id = ?').run(hashPassword(pw), nurse.id);
+        return redirect(res, `/nurse?msg=${encodeURIComponent('Password saved. Welcome to your Nutris app.')}`, { 'Set-Cookie': sessionCookie(makeSession('n', nurse.id, nurse.session_version + 1)) });
+      }
+    }
     const nmsg = new URL(req.url, 'http://x').searchParams.get('msg') || '';
     const td = today();
     if (p === '/nurse' && m === 'GET') {
@@ -775,13 +791,33 @@ async function handle(req, res) {
     }
   }
 
+  if ((mm = p.match(/^\/nurses\/(\d+)\/temp$/)) && m === 'POST') {
+    const id = Number(mm[1]);
+    const n = db.prepare('SELECT * FROM nurses WHERE id = ?').get(id);
+    if (!n) return send(res, 404, V.notFound());
+    if (!n.email) return redirect(res, `/nurses/${id}?msg=${encodeURIComponent('Add her email first.')}`);
+    const f = await readBody(req);
+    const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+    const pw = Array.from(crypto.randomBytes(10), (x) => ABC[x % ABC.length]).join('');
+    db.prepare('UPDATE nurses SET password_hash = ?, must_change = 1, temp_expires = ?, invite_token = NULL, invite_expires = NULL, session_version = session_version + 1, active = 1 WHERE id = ?')
+      .run(hashPassword(pw), new Date(Date.now() + 7 * 86400000).toISOString(), id);
+    const url = appUrl(req);
+    if (f.email_it) mailer.queueEmail({ to: n.email, kind: 'nurse-login', subject: 'Your Nutris nurse app login',
+      text: `Hi ${n.name.split(' ')[0]},\n\nHere is your login for the Nutris nurse app, where you'll see your exams, client details and directions.\n\nSign in at: ${url}/nurse/login\nEmail: ${n.email}\nTemporary password: ${pw}\n\nRight after you sign in you'll choose your own password. This temporary password works once and expires in 7 days.\n\nQuestions? Call 1-833-WE-DO-DME’s.\n\nNutris Legal Nurse Consultants` });
+    const fresh = db.prepare('SELECT * FROM nurses WHERE id = ?').get(id);
+    const hist = db.prepare(`${BOOKING_SELECT} WHERE b.nurse_id = ? ORDER BY b.dme_date DESC LIMIT 500`).all(id);
+    const timeOff = db.prepare('SELECT * FROM time_off WHERE nurse_id = ? ORDER BY start_date DESC LIMIT 50').all(id);
+    const others = db.prepare('SELECT id, name, state FROM nurses WHERE id != ? AND active = 1 ORDER BY name').all(id);
+    res.setHeader('Cache-Control', 'no-store');
+    return send(res, 200, V.nurseEditPage(fresh, `Login ready for ${n.name.split(' ')[0]}.`, hist, { password: pw, url, emailed: !!f.email_it }, { timeOff, others }));
+  }
   if ((mm = p.match(/^\/nurses\/(\d+)\/(invite|revoke)$/)) && m === 'POST') {
     const id = Number(mm[1]);
     const n = db.prepare('SELECT * FROM nurses WHERE id = ?').get(id);
     if (!n) return send(res, 404, V.notFound());
     const hist = db.prepare(`${BOOKING_SELECT} WHERE b.nurse_id = ? ORDER BY b.dme_date DESC LIMIT 500`).all(id);
     if (mm[2] === 'revoke') {
-      db.prepare('UPDATE nurses SET password_hash = NULL, invite_token = NULL, invite_expires = NULL, session_version = session_version + 1 WHERE id = ?').run(id);
+      db.prepare('UPDATE nurses SET password_hash = NULL, must_change = 0, temp_expires = NULL, invite_token = NULL, invite_expires = NULL, session_version = session_version + 1 WHERE id = ?').run(id);
       return redirect(res, `/nurses/${id}?msg=${encodeURIComponent('App login turned off. She has been signed out.')}`);
     }
     if (!n.email) return redirect(res, `/nurses/${id}?msg=${encodeURIComponent('Add her email first.')}`);

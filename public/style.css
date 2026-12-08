@@ -616,3 +616,8 @@ body.legal { background: #fff; }
 .hw-foot { margin: 0; padding: 0 12px 10px; font-size: 11.5px; color: var(--muted); } .hw-foot a { color: var(--teal); }
 @media (max-width: 520px) { .hw { right: 10px; bottom: 10px; } .hw-open { padding: 10px 14px 10px 10px; } }
 @media print { .hw { display:none; } }
+
+.lp-acctnote { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+.tempbox { background: #FFF8E6; border: 1px solid #F5D78A; border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
+.tempbox p { margin: 0 0 8px; } .temppw { font: 700 20px/1.2 ui-monospace, Menlo, monospace; letter-spacing: .08em; }
+.tempform { display:flex; align-items:center; gap: 14px; flex-wrap: wrap; }
