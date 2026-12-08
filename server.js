@@ -332,25 +332,12 @@ async function handle(req, res) {
     if (tooManyFails(keys)) return send(res, 429, FV.firmLoginPage('Too many tries. Wait 15 minutes, or call 1-833-WE-DO-DME’s.', email));
     const u = db.prepare("SELECT * FROM firm_users WHERE email = ? AND status IN ('pending', 'active')").get(email);
     if (!u || !checkPassword(f.password, u.password_hash)) { noteFail(keys); return send(res, 401, FV.firmLoginPage('That email and password do not match.', email)); }
+    if (u.must_change && u.temp_expires && u.temp_expires < new Date().toISOString()) return send(res, 401, FV.firmLoginPage('That temporary password has expired. Ask the Nutris office for a new one: 1-833-WE-DO-DME’s.', email));
     db.prepare("UPDATE firm_users SET last_login = datetime('now') WHERE id = ?").run(u.id);
-    return redirect(res, '/firm', { 'Set-Cookie': sessionCookie(makeSession('f', u.id, u.session_version)) });
+    return redirect(res, u.must_change ? '/firm/password' : '/firm', { 'Set-Cookie': sessionCookie(makeSession('f', u.id, u.session_version)) });
   }
-  if (p === '/firm/signup' && m === 'GET') {
-    const q = url.searchParams;
-    return send(res, 200, FV.firmSignupPage({ email: q.get('email') || '', name: q.get('name') || '', firm_name: q.get('firm_name') || '' }));
-  }
-  if (p === '/firm/signup' && m === 'POST') {
-    const f = await readBody(req);
-    if (f.website) return send(res, 200, FV.signupDone('firm'));
-    if (tooMany(clientIp())) return send(res, 429, FV.firmSignupPage(f, 'Too many tries from this connection. Please call 1-833-WE-DO-DME’s.'));
-    const v = { firm_name: String(f.firm_name || '').trim().slice(0, 160), name: String(f.name || '').trim().slice(0, 120), email: String(f.email || '').trim().toLowerCase().slice(0, 200), phone: String(f.phone || '').trim().slice(0, 40) };
-    if (!v.firm_name || !v.name || !EMAIL_RE.test(v.email)) return send(res, 400, FV.firmSignupPage(v, 'Please fill in your firm, name and a valid email.'));
-    if (String(f.password || '').length < 8) return send(res, 400, FV.firmSignupPage(v, 'Use a password of at least 8 characters.'));
-    if (f.password !== f.password2) return send(res, 400, FV.firmSignupPage(v, 'The two passwords do not match.'));
-    if (db.prepare('SELECT 1 FROM firm_users WHERE email = ?').get(v.email)) return send(res, 400, FV.firmSignupPage(v, 'There is already an account for that email. Sign in instead, or call 1-833-WE-DO-DME’s.'));
-    db.prepare('INSERT INTO firm_users (name, email, phone, firm_name, password_hash) VALUES (?, ?, ?, ?, ?)').run(v.name, v.email, v.phone || null, v.firm_name, hashPassword(f.password));
-    return send(res, 200, FV.signupDone('firm'));
-  }
+  // Law firms no longer sign themselves up: the office makes every account.
+  if (p === '/firm/signup') return redirect(res, '/firm/login');
   // Twilio calls this when someone replies to a Nutris text. STOP turns texts off for that number;
   // every reply is forwarded to the office inbox so nothing is missed.
   if (p === '/twilio/inbound' && m === 'POST') {
@@ -454,6 +441,20 @@ async function handle(req, res) {
   if (sess.role === 'f') {
     const user = db.prepare("SELECT * FROM firm_users WHERE id = ? AND status IN ('pending', 'active')").get(sess.nurseId);
     if (!user || user.session_version !== sess.ver) return redirect(res, '/firm/login', { 'Set-Cookie': 'ns=; HttpOnly; Path=/; Max-Age=0' });
+    // First sign-in with a temporary password: they must choose their own before anything else.
+    if (user.must_change || p === '/firm/password') {
+      if (p !== '/firm/password') return redirect(res, '/firm/password');
+      if (m === 'GET') return send(res, 200, FV.firmPasswordPage(user));
+      if (m === 'POST') {
+        const f = await readBody(req);
+        const pw = String(f.password || '');
+        if (pw.length < 8) return send(res, 400, FV.firmPasswordPage(user, 'Use at least 8 characters.'));
+        if (pw !== f.password2) return send(res, 400, FV.firmPasswordPage(user, 'The two passwords do not match.'));
+        if (checkPassword(pw, user.password_hash)) return send(res, 400, FV.firmPasswordPage(user, 'Choose a new password, not the temporary one.'));
+        db.prepare('UPDATE firm_users SET password_hash = ?, must_change = 0, temp_expires = NULL, session_version = session_version + 1 WHERE id = ?').run(hashPassword(pw), user.id);
+        return redirect(res, `/firm?msg=${encodeURIComponent('Password saved. Welcome to your Nutris account.')}`, { 'Set-Cookie': sessionCookie(makeSession('f', user.id, user.session_version + 1)) });
+      }
+    }
     const firm = user.status === 'active' && user.firm_id ? db.prepare('SELECT * FROM firms WHERE id = ?').get(user.firm_id) : null;
     const scope = firm ? ['(b.firm_id = ? OR b.firm_user_id = ?)', [firm.id, user.id]] : ['b.firm_user_id = ?', [user.id]];
     const fmsg = url.searchParams.get('msg') || '';
@@ -1040,10 +1041,35 @@ async function handle(req, res) {
 
   // Law firms and their booking links
   const base = `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host}`;
-  if (p === '/firms' && m === 'GET') {
+  const firmsPageHtml = (note, temp = null, v = {}) => {
     const firms = db.prepare('SELECT * FROM firms WHERE active = 1 OR is_general = 0 ORDER BY is_general DESC, name').all();
     const users = db.prepare("SELECT u.*, f.name AS firm FROM firm_users u LEFT JOIN firms f ON f.id = u.firm_id WHERE u.status != 'declined' ORDER BY u.status = 'pending' DESC, u.created_at DESC").all();
-    return send(res, 200, V.firmsPage(firms, base, msg, accountsHtml() + FV.firmUsersCard(users)));
+    return V.firmsPage(firms, base, note, accountsHtml() + FV.firmUsersCard(users, firms.filter((x) => !x.is_general && x.active), temp, v));
+  };
+  const tempPassword = () => { const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'; return Array.from(crypto.randomBytes(10), (x) => ABC[x % ABC.length]).join(''); };
+  const firmLoginEmail = (u, firmName, pw) => mailer.queueEmail({ to: u.email, kind: 'firm-login', subject: 'Your Nutris account login',
+    text: `Hi ${String(u.name).split(' ')[0]},\n\nHere is your login for your Nutris account${firmName ? ` for ${firmName}` : ''}, where you can book nurses in seconds, track every exam and upload letters.\n\nSign in at: ${appUrl(req)}/firm/login\nEmail: ${u.email}\nTemporary password: ${pw}\n\nRight after you sign in you'll choose your own password. This temporary password works once and expires in 7 days.\n\nQuestions? Call 1-833-WE-DO-DME’s or reply to this email.\n\nNutris Legal Nurse Consultants` });
+  if (p === '/firms' && m === 'GET') return send(res, 200, firmsPageHtml(msg));
+  // The office makes every law firm login: active right away, with a one-time temporary password.
+  if (p === '/firms/users' && m === 'POST') {
+    const f = await readBody(req);
+    const v = { firm_id: f.firm_id, firm_name: String(f.firm_name || '').trim().slice(0, 160), name: String(f.name || '').trim().slice(0, 120), email: String(f.email || '').trim().toLowerCase().slice(0, 200) };
+    const bad = (t) => send(res, 400, firmsPageHtml('', null, { ...v, error: t }));
+    if (!v.name || !EMAIL_RE.test(v.email)) return bad("Type the person's name and a valid email.");
+    if (db.prepare('SELECT 1 FROM firm_users WHERE email = ?').get(v.email)) return bad('There is already a login for that email. Use "New temp password" in the list below.');
+    let firm = v.firm_id !== 'new' ? db.prepare('SELECT * FROM firms WHERE id = ? AND is_general = 0').get(Number(v.firm_id)) : null;
+    if (!firm) {
+      if (!v.firm_name) return bad('Pick the law firm, or type the new firm name.');
+      firm = db.prepare('SELECT * FROM firms WHERE lower(name) = lower(?) AND is_general = 0').get(v.firm_name);
+      if (!firm) firm = db.prepare('SELECT * FROM firms WHERE id = ?').get(db.prepare('INSERT INTO firms (name, contact_name, email, token) VALUES (?, ?, ?, ?)').run(v.firm_name, v.name, v.email, db.newToken()).lastInsertRowid);
+    }
+    const pw = tempPassword();
+    const id = db.prepare("INSERT INTO firm_users (firm_id, name, email, firm_name, password_hash, status, must_change, temp_expires) VALUES (?, ?, ?, ?, ?, 'active', 1, ?)")
+      .run(firm.id, v.name, v.email, firm.name, hashPassword(pw), new Date(Date.now() + 7 * 86400000).toISOString()).lastInsertRowid;
+    db.prepare('UPDATE bookings SET firm_id = ? WHERE firm_id IS NULL AND lower(requested_email) = lower(?)').run(firm.id, v.email);
+    if (f.email_it) firmLoginEmail(v, firm.name, pw);
+    res.setHeader('Cache-Control', 'no-store');
+    return send(res, 200, firmsPageHtml('', { name: v.name, email: v.email, pw, emailed: !!f.email_it }));
   }
   if (p === '/dispatch' && m === 'GET') {
     const view = ['day', 'week', '2w', 'month'].includes(url.searchParams.get('v')) ? url.searchParams.get('v') : 'day';
@@ -1088,6 +1114,13 @@ async function handle(req, res) {
       if (!u) return back('Account not found.');
       if (f.do === 'decline') { db.prepare("UPDATE firm_users SET status = 'declined', session_version = session_version + 1 WHERE id = ?").run(id); return back(`Declined ${u.email}.`); }
       if (f.do === 'off') { db.prepare("UPDATE firm_users SET status = 'off', session_version = session_version + 1 WHERE id = ?").run(id); return back(`Turned off ${u.email}. They are signed out.`); }
+      if (f.do === 'temp') {
+        const pw = tempPassword();
+        db.prepare("UPDATE firm_users SET password_hash = ?, must_change = 1, temp_expires = ?, session_version = session_version + 1 WHERE id = ?").run(hashPassword(pw), new Date(Date.now() + 7 * 86400000).toISOString(), id);
+        firmLoginEmail(u, db.prepare('SELECT name FROM firms WHERE id = ?').get(u.firm_id)?.name || u.firm_name, pw);
+        res.setHeader('Cache-Control', 'no-store');
+        return send(res, 200, firmsPageHtml('', { name: u.name, email: u.email, pw, emailed: true }));
+      }
       if (f.do === 'approve') {
         let firmId = Number(f.firm_id);
         if (f.firm_id === 'new' || !db.prepare('SELECT 1 FROM firms WHERE id = ? AND is_general = 0').get(firmId)) {

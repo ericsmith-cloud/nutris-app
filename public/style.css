@@ -860,3 +860,6 @@ body.dragging::after { content: 'Drop to upload'; position: fixed; inset: 10px; 
 
 .connrow { margin: 6px 0; } .testtext { display:flex; gap: 8px; margin: 8px 0; } .testtext input { max-width: 220px; font: inherit; }
 .twhelp { margin: 8px 0; } .twhelp summary { cursor:pointer; color: var(--teal); font-weight: 600; } .twhelp code { background: #F2F5F8; padding: 1px 5px; border-radius: 4px; font-size: 13px; word-break: break-all; }
+
+.addlogin { display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 14px; align-items:end; } .addlogin .check { display:flex; align-items:center; gap: 8px; } .addlogin .check input { width:auto; }
+.temppw { background: #fff; border: 1px solid var(--line); padding: 2px 8px; border-radius: 6px; font-size: 15px; letter-spacing: .5px; user-select: all; } .rowbtns { display:flex; gap: 6px; align-items:center; flex-wrap:wrap; }
