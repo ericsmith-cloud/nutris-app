@@ -53,7 +53,7 @@ function formBooking(f, files, { lawFirm, firmId, firmUserId = null }) {
   b.source = 'form';
   b.date_received = today();
   b.client_called = 0; b.summary_sent = 0; b.cancelled = 0;
-  const missing = !b.dme_date || !b.dme_time || !b.client_name || !b.client_phone || !b.address || !b.city || !b.state || !b.requested_by || !b.requested_email || !b.law_firm;
+  const missing = !b.dme_date || !b.dme_time || !b.client_name || !b.client_phone || !b.address || !b.city || !b.zip || !b.state || !b.requested_by || !b.requested_email || !b.law_firm;
   if (missing) return { error: 'Please fill in every field marked with *. If you attached files, attach them again.' };
   if (b.dme_date < today()) return { error: 'The exam date is in the past. Please check the date.' };
   for (const k of ['demand', 'response']) {
@@ -195,6 +195,7 @@ function cleanBooking(f) {
     client_phone: f.client_phone?.trim() || null,
     address: f.address?.trim() || null,
     city: f.city?.trim() || null,
+    zip: String(f.zip || '').replace(/[^0-9A-Za-z -]/g, '').trim().slice(0, 10) || null,
     state,
     doctor: f.doctor?.trim() || null,
     demand_status: doc(f.demand_status),
@@ -230,6 +231,7 @@ function cleanNurse(f) {
     email: EMAIL_RE.test((f.email || '').trim()) ? f.email.trim().toLowerCase() : null,
     state: STATES.includes(f.state) ? f.state : null,
     city: f.city?.trim() || null,
+    zip: String(f.zip || '').replace(/[^0-9A-Za-z -]/g, '').trim().slice(0, 10) || null,
     priority: int(f.priority, 99),
     weekly_promise: int(f.weekly_promise, 0),
     radius_miles: int(f.radius_miles, null),
@@ -257,7 +259,7 @@ function candidates(b) {
 
 const BOOKING_COLS = ['dme_date', 'dme_time', 'law_firm', 'requested_by', 'requested_email', 'client_name', 'client_phone', 'address', 'city', 'state', 'doctor',
   'demand_status', 'response_status', 'client_called', 'summary_sent', 'cancelled', 'notes', 'firm_id', 'source',
-  'date_received', 'language', 'fee', 'missing_info', 'invoice_approved', 'report_received', 'invoice_number', 'nurse_id', 'client_email', 'nurse_notes', 'folder_sent', 'marked_complete', 'nurse_paid', 'requested_phone', 'client_sms_ok', 'exam_type', 'attorney_name'];
+  'date_received', 'language', 'fee', 'missing_info', 'invoice_approved', 'report_received', 'invoice_number', 'nurse_id', 'client_email', 'nurse_notes', 'folder_sent', 'marked_complete', 'nurse_paid', 'requested_phone', 'client_sms_ok', 'exam_type', 'attorney_name', 'zip'];
 function insertBooking(b) {
   const row = Object.fromEntries(BOOKING_COLS.map((c) => [c, b[c] ?? null]));
   row.source = b.source || 'staff';
@@ -906,7 +908,7 @@ async function handle(req, res) {
     if (m === 'POST' && !mm[3]) {
       const c = cleanBooking(await readBody(req));
       if (!c.dme_date || !c.client_name || !c.state) return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Date, client name and state are required.')}`);
-      db.prepare(`UPDATE bookings SET dme_date=:dme_date, dme_time=:dme_time, law_firm=:law_firm, requested_by=:requested_by, requested_email=:requested_email, client_name=:client_name, client_phone=:client_phone,
+      db.prepare(`UPDATE bookings SET zip=:zip, dme_date=:dme_date, dme_time=:dme_time, law_firm=:law_firm, requested_by=:requested_by, requested_email=:requested_email, client_name=:client_name, client_phone=:client_phone,
         address=:address, city=:city, state=:state, doctor=:doctor, demand_status=:demand_status, response_status=:response_status, client_called=:client_called,
         summary_sent=:summary_sent, cancelled=:cancelled, notes=:notes, date_received=:date_received, language=:language, fee=:fee, missing_info=:missing_info,
         invoice_approved=:invoice_approved, report_received=:report_received, invoice_number=:invoice_number, client_email=:client_email, nurse_notes=:nurse_notes,
