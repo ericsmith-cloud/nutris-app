@@ -856,6 +856,18 @@ async function handle(req, res) {
     const users = db.prepare("SELECT u.*, f.name AS firm FROM firm_users u LEFT JOIN firms f ON f.id = u.firm_id WHERE u.status != 'declined' ORDER BY u.status = 'pending' DESC, u.created_at DESC").all();
     return send(res, 200, V.firmsPage(firms, base, msg, accountsHtml() + FV.firmUsersCard(users)));
   }
+  if (p === '/dispatch' && m === 'GET') {
+    const view = ['day', 'week', '2w', 'month'].includes(url.searchParams.get('v')) ? url.searchParams.get('v') : 'day';
+    const qd = url.searchParams.get('d') || '';
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(qd) ? qd : today();
+    const [from, to] = require('./lib/dispatch').rangeFor(view, date);
+    const rows = db.prepare(`${BOOKING_SELECT} WHERE b.dme_date BETWEEN ? AND ? ORDER BY b.dme_date, b.dme_time`).all(from, to);
+    const nurses = db.prepare('SELECT id, name, state FROM nurses WHERE active = 1 ORDER BY state, name').all();
+    const jobs = db.prepare(`${BOOKING_SELECT} WHERE b.nurse_id IS NULL AND b.cancelled = 0 AND b.dme_date >= ? ORDER BY b.dme_date, b.dme_time LIMIT 300`).all(today());
+    const nq = url.searchParams.get('n');
+    const shown = nq ? new Set(nq === 'none' ? [] : nq.split(',').map(Number).filter((x) => !Number.isNaN(x))) : null;
+    return send(res, 200, require('./lib/dispatch').dispatchPage({ view, date, rows, nurses, jobs, shown }));
+  }
   if (p === '/automations') {
     if (m === 'POST') {
       const f = await readBody(req);
