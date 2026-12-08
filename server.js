@@ -647,6 +647,16 @@ async function handle(req, res) {
     db.prepare("UPDATE bookings SET client_called = 1, client_called_at = datetime('now') WHERE id = ?").run(Number(mm[1]));
     return redirect(res, `/?msg=${encodeURIComponent('Prep call marked done.')}`);
   }
+  // Change a file's type from the Files tab.
+  if ((mm = p.match(/^\/bookings\/(\d+)\/doc-kind$/)) && m === 'POST') {
+    const f = await readBody(req);
+    const id = Number(mm[1]);
+    if (DOC_KINDS.includes(f.kind) && db.prepare('UPDATE documents SET kind = ? WHERE id = ? AND booking_id = ?').run(f.kind, Number(f.doc_id), id).changes) {
+      if (f.kind === 'demand') db.prepare("UPDATE bookings SET demand_status = 'Received' WHERE id = ?").run(id);
+      if (f.kind === 'response') db.prepare("UPDATE bookings SET response_status = 'Received' WHERE id = ?").run(id);
+    }
+    return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('File type updated.')}#files`);
+  }
   // Hourly sheet: save one cell (value or highlight color).
   if ((mm = p.match(/^\/bookings\/(\d+)\/cell$/)) && m === 'POST') {
     const json = (o, code = 200) => send(res, code, JSON.stringify(o), { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1178,6 +1188,14 @@ async function handle(req, res) {
     const d = db.prepare('SELECT * FROM documents WHERE id = ?').get(Number(mm[1]));
     const file = d && path.join(db.DOCS_DIR, path.basename(d.stored));
     if (!d || !fs.existsSync(file)) return send(res, 404, V.notFound());
+    // Photos can be shown inside the app; everything else downloads.
+    const IMG = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png' };
+    const ext = String(d.filename).split('.').pop().toLowerCase();
+    if (url.searchParams.get('view') && IMG[ext]) {
+      res.writeHead(200, { 'Content-Type': IMG[ext], 'Content-Length': fs.statSync(file).size, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=3600',
+        'Content-Security-Policy': "default-src 'none'", 'Content-Disposition': `inline; filename="${d.filename.replace(/"/g, '')}"` });
+      return fs.createReadStream(file).pipe(res);
+    }
     res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': fs.statSync(file).size, 'X-Content-Type-Options': 'nosniff',
       'Content-Disposition': `attachment; filename="${d.filename.replace(/"/g, '')}"` });
     return fs.createReadStream(file).pipe(res);
