@@ -18,7 +18,9 @@ const MB = 1024 * 1024;
 const FIRM_FILE_MAX = 15 * MB;      // per file on the public form
 const STAFF_FILE_MAX = 150 * MB;    // per file when staff upload (audio recordings)
 const ALLOWED_EXT = new Set(['pdf', 'doc', 'docx', 'txt', 'rtf', 'jpg', 'jpeg', 'png', 'heic', 'tif', 'tiff', 'mp3', 'm4a', 'wav', 'aac', 'ogg', 'wma', 'amr', 'mp4', 'mov']);
-const DOC_KINDS = ['demand', 'response', 'summary', 'audio', 'other'];
+const DOC_KINDS = ['demand', 'response', 'summary', 'audio', 'other', 'invoice'];
+// Nurses never see invoicing: invoice files (by type, or by a telltale file name) are hidden from the nurse app.
+const nurseCanSee = (d) => d.kind !== 'invoice' && !/invoice|billing|receipt|statement/i.test(d.filename || '');
 const EMAIL_RE = /^[^\s@<>"'?&]+@[^\s@<>"'?&]+\.[^\s@<>"'?&]+$/;
 
 function fileExt(name) { return (path.extname(name || '').slice(1) || '').toLowerCase(); }
@@ -579,7 +581,7 @@ async function handle(req, res) {
       const b = db.prepare(`${BOOKING_SELECT} WHERE b.id = ? AND b.nurse_id = ?`).get(id, nurse.id);
       if (!b) return send(res, 404, NV.linkExpired());
       if (m === 'GET' && !mm[3]) {
-        const docs = db.prepare('SELECT * FROM documents WHERE booking_id = ? ORDER BY created_at').all(id);
+        const docs = db.prepare('SELECT * FROM documents WHERE booking_id = ? ORDER BY created_at').all(id).filter(nurseCanSee);
         const notes = db.prepare('SELECT * FROM exam_notes WHERE booking_id = ? ORDER BY created_at').all(id);
         return send(res, 200, NV.examPage(nurse, b, docs, nmsg, notes));
       }
@@ -624,7 +626,7 @@ async function handle(req, res) {
     if ((mm = p.match(/^\/nurse\/docs\/(\d+)$/)) && m === 'GET') {
       const d = db.prepare('SELECT d.* FROM documents d JOIN bookings b ON b.id = d.booking_id WHERE d.id = ? AND b.nurse_id = ?').get(Number(mm[1]), nurse.id);
       const file = d && path.join(db.DOCS_DIR, path.basename(d.stored));
-      if (!d || !fs.existsSync(file)) return send(res, 404, NV.linkExpired());
+      if (!d || !nurseCanSee(d) || !fs.existsSync(file)) return send(res, 404, NV.linkExpired());
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': fs.statSync(file).size, 'X-Content-Type-Options': 'nosniff',
         'Content-Disposition': `attachment; filename="${d.filename.replace(/"/g, '')}"` });
       return fs.createReadStream(file).pipe(res);
@@ -839,6 +841,11 @@ async function handle(req, res) {
       let list = items();
       if (!list.length && V.feeNumber(b.fee)) list = [{ code: 'DME', name: 'Certified nurse observer: defense medical exam', qty: 1, price: Number(V.feeNumber(b.fee)) }];
       const no = ensureInvoiceNo();
+      // Job Notes: say once that the invoice was created, and again only if its total changes.
+      const money = '$' + total(list).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const last = db.prepare("SELECT body FROM booking_activity WHERE booking_id = ? AND kind = 'event' AND (body LIKE 'Invoice % created%' OR body LIKE 'Invoice % updated%') ORDER BY id DESC").get(id);
+      if (!last) logEvent(id, `Invoice ${no} created: total ${money}`);
+      else if (!last.body.endsWith(`total ${money}`)) logEvent(id, `Invoice ${no} updated: total ${money}`);
       return send(res, 200, V.invoiceDocument({ ...b, invoice_number: no }, list, total(list), mailer.enabled()));
     }
     if (mm[2] === 'invoice-email' && m === 'POST') {
@@ -851,6 +858,7 @@ async function handle(req, res) {
       mailer.queueEmail({ to: b.requested_email, kind: 'invoice', bookingId: id, recipient: 'firm', subject: `Invoice ${no}: ${b.client_name}, DME ${b.dme_date}`,
         text: `Hello${b.requested_by ? ' ' + String(b.requested_by).split(' ')[0] : ''},\n\nPlease find the invoice for ${b.client_name}'s defense medical exam on ${b.dme_date}${b.doctor ? ` with ${b.doctor}` : ''}.\n\nInvoice: ${no}\n${lines}\nTotal: ${$(total(list))}\n\nQuestions about this invoice? Reply to this email or call 1-833-WE-DO-DME’s.\n\nThank you,\nNutris Legal Nurse Consultants` });
       db.prepare("UPDATE bookings SET invoice_sent_at = datetime('now') WHERE id = ?").run(id);
+      logEvent(id, `Invoice ${no} sent to the law firm (${b.requested_email})`);
       return back(mailer.enabled() ? `Invoice ${no} emailed to ${b.requested_email}.` : `Invoice ${no} saved to send once email is set up.`, 'invoice');
     }
     if (mm[2] === 'paid' && m === 'POST') {
