@@ -805,7 +805,7 @@ body.invdoc { background: #E3E9EF; }
 .hsw { width: 22px; height: 22px; border-radius: 5px; border: 1px solid rgba(0,0,0,.25); cursor:pointer; padding: 0; }
 .hsw.clear { background:#fff; font-size: 11px; color: #555; }
 .hscroll { overflow-x: auto; border: 1px solid #000; }
-.hsheet { border-collapse: collapse; font: 14px/1.25 Calibri, Carlito, "Segoe UI", Arial, sans-serif; min-width: 1500px; width: 100%; }
+.hsheet { border-collapse: collapse; font: 14px/1.25 Calibri, Carlito, "Segoe UI", Arial, sans-serif; min-width: 1150px; width: 100%; }
 .hsheet th { background:#000; color:#fff; font-weight: 700; padding: 8px 6px; text-align:center; border: 1px solid #333; position: sticky; top: 0; white-space: nowrap; }
 .hsheet td { background: #FFFF00; color:#000; border: 1px solid #000; padding: 6px 5px; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: clip; vertical-align: bottom; height: 34px; }
 .hsheet td.r { text-align: right; }
@@ -821,3 +821,5 @@ body.invdoc { background: #E3E9EF; }
 .hsheet td.hl-green, .hsw.hl-green { background: #00FF00 !important; } .hsheet td.hl-orange, .hsw.hl-orange { background: #FF9900 !important; }
 .hsheet tr.cx td[class*="hl-"] { color:#000; }
 .hempty { text-align:center; background:#fff !important; color: #667480 !important; }
+
+.hsheet th.hsort { cursor: pointer; user-select: none; } .hsheet th.hsort:hover { background: #222; } .harr { font-size: 10px; }
