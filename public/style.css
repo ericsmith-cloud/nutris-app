@@ -696,3 +696,88 @@ main.wide { max-width: none; padding: 14px; }
 .djt span, .djt em { font-size: 12.5px; color: var(--muted); font-style: normal; overflow:hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 1200px) { .dispatch { grid-template-columns: 210px minmax(0, 1fr); } .dright { grid-column: 1 / -1; position: static; max-height: none; } .djobs { max-height: 360px; } }
 @media (max-width: 800px) { .dispatch { grid-template-columns: 1fr; } .dleft { position: static; max-height: none; } .dgrid { overflow-x: auto; } .dhead, .dbody { min-width: calc(var(--cols) * 120px + 52px); } }
+
+/* ---------- booking page (job card) ---------- */
+.job { max-width: 1400px; margin: 0 auto; }
+.jobhead { display:flex; justify-content:space-between; align-items:flex-start; gap: 16px; flex-wrap: wrap; background: linear-gradient(120deg, var(--navy), #12324A); color:#fff; border-radius: 14px 14px 0 0; padding: 16px 20px; }
+.jobhead h1 { color:#fff; margin: 2px 0 4px; font-size: 26px; }
+.jobno { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--blue); }
+.jobsub { color: #C9E3F0; font-size: 14px; }
+.jobchips { display:flex; gap: 8px; align-items:center; flex-wrap: wrap; }
+.jobchips .btn.ghost { background: rgba(255,255,255,.1); color:#fff; border-color: rgba(255,255,255,.3); }
+.jobtools { display:flex; gap: 4px; flex-wrap: wrap; background:#fff; border: 1px solid #D3DCE4; border-top: 0; border-radius: 0 0 14px 14px; padding: 8px 10px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(20,40,60,.07); }
+.jobtools form { margin: 0; }
+.jtool { display:flex; flex-direction:column; align-items:center; gap: 4px; min-width: 92px; padding: 8px 10px; border-radius: 10px; background: none; border: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--navy); text-decoration:none; cursor:pointer; }
+.jtool svg { width: 26px; height: 26px; fill: none; stroke: var(--teal); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.jtool:hover { background: var(--bluebg); } .jtool[disabled] { opacity: .4; cursor: not-allowed; }
+.jobgrid { display:grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; align-items:start; }
+.jobmain { background:#fff; border: 1px solid #D3DCE4; border-radius: 14px; box-shadow: 0 1px 3px rgba(20,40,60,.07); overflow: hidden; }
+.jtabs { display:flex; gap: 2px; background: #F2F5F8; border-bottom: 1px solid #D3DCE4; padding: 6px 6px 0; overflow-x: auto; }
+.jtabs a { display:flex; align-items:center; gap: 7px; padding: 10px 16px; border-radius: 10px 10px 0 0; text-decoration:none; color: var(--muted); font-weight: 700; font-size: 14px; white-space: nowrap; border: 1px solid transparent; border-bottom: 0; margin-bottom: -1px; }
+.jtabs a svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.jtabs a:hover { color: var(--navy); } .jtabs a.on { background:#fff; color: var(--navy); border-color: #D3DCE4; }
+.jtabs .chip { font-size: 11px; padding: 1px 7px; }
+.dotbad { width: 8px; height: 8px; border-radius: 50%; background: #D93025; display:inline-block; }
+.jpanel { padding: 16px 18px; } .jpanel[hidden] { display:none; }
+.jpanel .form { grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
+.jsave { position: sticky; bottom: 0; background: linear-gradient(transparent, #fff 35%); padding: 14px 0 2px; }
+.jfilehead { display:flex; justify-content:space-between; align-items:center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; } .jfilehead p { margin: 0; }
+.jfiles td { vertical-align: middle; } .jupload { margin-top: 14px; }
+.jobside .card { margin-bottom: 14px; }
+.jobside .needs .ngrid { grid-template-columns: 1fr; gap: 10px; }
+/* activity feed */
+.activity .actform textarea { width: 100%; font: inherit; font-size: 14px; resize: vertical; }
+.actrow { display:flex; gap: 8px; margin-top: 6px; } .actrow select { flex: 1; font: inherit; font-size: 13px; }
+.feed { margin-top: 12px; display:flex; flex-direction:column; max-height: 640px; overflow-y: auto; }
+.fi { display:flex; gap: 10px; padding: 10px 2px; border-top: 1px solid var(--line); }
+.fic { width: 32px; height: 32px; border-radius: 9px; background: #F2F5F8; display:grid; place-items:center; font-size: 16px; flex-shrink: 0; }
+.fi-note .fic { background: #FFF6D6; } .fi-nurse .fic { background: #E6F4EA; } .fi-tonurse .fic { background: var(--bluebg); } .fi-email .fic, .fi-text .fic { background: #EEF0FB; }
+.fit { min-width: 0; flex: 1; }
+.fih { display:flex; justify-content:space-between; gap: 8px; } .fih strong { font-size: 14px; } .fih time { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.fim { font-size: 12px; color: var(--muted); }
+.fib { display:block; font-size: 14px; margin-top: 3px; word-wrap: break-word; } a.fib { font-weight: 600; }
+.fib summary { cursor:pointer; } .fib pre { white-space: pre-wrap; font: 12.5px/1.45 ui-monospace, Menlo, monospace; background: #F6F8FA; padding: 8px; border-radius: 8px; margin: 6px 0 0; }
+/* invoicing tab */
+.invtop { display:grid; grid-template-columns: 1fr 1.4fr 220px; gap: 14px; }
+.invtop label { display:flex; flex-direction:column; gap: 4px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.invtop textarea { font: inherit; font-size: 14px; text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--text); resize: vertical; }
+.invmeta { display:flex; flex-direction:column; gap: 10px; } .invmeta input { font: inherit; font-size: 14px; }
+.invmeta .check { flex-direction: row; text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--text); font-weight: 600; }
+.invitems { width: 100%; border-collapse: collapse; margin-top: 16px; }
+.invitems th { text-align:left; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); background: #F2F5F8; padding: 8px; border-bottom: 1px solid var(--line); }
+.invitems td { padding: 6px 4px; border-bottom: 1px solid var(--line); } .invitems input { width: 100%; font: inherit; font-size: 14px; padding: 7px 8px; }
+.invitems .num, .invitems input.num { text-align: right; } .invitems .lt { font-weight: 700; padding-right: 8px; }
+.invitems .rm { color: var(--muted); font-size: 15px; } .invitems .rm:hover { color: #C5221F; }
+.invfoot { display:flex; justify-content:space-between; align-items:center; padding: 10px 4px; }
+.invtotal { font-size: 16px; color: var(--muted); } .invtotal strong { font-size: 22px; color: var(--navy); margin-left: 8px; }
+.invbtns { display:flex; gap: 8px; justify-content:flex-end; }
+.invact { display:flex; gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; } .invact form { margin: 0; }
+@media (max-width: 1100px) { .jobgrid { grid-template-columns: 1fr; } .invtop { grid-template-columns: 1fr; } .jtool { min-width: 76px; } }
+@media print { .top, .jobtools, .jtabs, .jobside, .jsave, .hw, .flash, .foot { display:none !important; } .jpanel[data-panel="details"] { display:block !important; } .jpanel:not([data-panel="details"]) { display:none !important; } body { background:#fff !important; } .jobhead { color:#000; background:none; border: 0; } .jobhead h1 { color:#000; } .jobsub { color:#333; } .jobgrid { display:block; } .jobmain { border: 0; box-shadow: none; } }
+
+/* ---------- printable invoice ---------- */
+body.invdoc { background: #E3E9EF; }
+.invbar { max-width: 860px; margin: 18px auto 0; display:flex; gap: 8px; align-items:center; } .invbar span { flex: 1; } .invbar form { margin: 0; }
+.invpage { max-width: 860px; margin: 12px auto 40px; background:#fff; padding: 48px 56px; border-radius: 6px; box-shadow: 0 4px 24px rgba(20,40,60,.12); }
+.invh { display:flex; justify-content:space-between; align-items:flex-start; border-bottom: 3px solid var(--blue); padding-bottom: 18px; }
+.invh img { height: 64px; width: auto; }
+.invttl { text-align: right; } .invttl h1 { margin: 0 0 8px; letter-spacing: .12em; color: var(--navy); font-size: 28px; }
+.invttl dl { display:grid; grid-template-columns: auto auto; gap: 2px 14px; margin: 0; font-size: 14px; } .invttl dt { color: var(--muted); } .invttl dd { margin: 0; font-weight: 700; }
+.invparties { display:grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin: 24px 0; }
+.invparties h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: 0 0 6px; } .invparties p { margin: 0; font-size: 14px; line-height: 1.55; }
+.invwork { background: #F6F8FA; border-left: 4px solid var(--blue); padding: 10px 14px; font-size: 14px; border-radius: 4px; }
+.invtable { width: 100%; border-collapse: collapse; margin-top: 18px; font-size: 14px; }
+.invtable th { text-align:left; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); border-bottom: 2px solid var(--navy); padding: 8px; }
+.invtable td { padding: 10px 8px; border-bottom: 1px solid var(--line); } .invtable .num { text-align: right; }
+.invtable tfoot td { border: 0; font-size: 16px; padding-top: 14px; } .invtable tfoot strong { font-size: 22px; color: var(--navy); }
+.invfootnote { margin-top: 36px; color: var(--muted); font-size: 12.5px; text-align:center; border-top: 1px solid var(--line); padding-top: 14px; }
+@media print { .noprint, .hw { display:none !important; } body.invdoc { background:#fff; } .invpage { box-shadow: none; margin: 0; padding: 0; max-width: none; } }
+
+/* ---------- Invoices list ---------- */
+.itabs { display:grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 14px; }
+.itab { background:#fff; border: 1px solid #D3DCE4; border-radius: 12px; padding: 12px 14px; text-decoration:none; color: var(--text); display:flex; flex-direction:column; gap: 2px; box-shadow: 0 1px 3px rgba(20,40,60,.06); }
+.itab span { font-size: 13px; font-weight: 700; color: var(--muted); } .itab b { font-size: 24px; color: var(--navy); } .itab em { font-style: normal; font-size: 13px; color: var(--muted); }
+.itab.on { border-color: var(--teal); box-shadow: 0 0 0 2px rgba(0,134,184,.25); } .itab:hover { border-color: var(--teal); }
+.imonth select { font: inherit; padding: 6px 10px; border-radius: 8px; }
+.sheet .num { text-align: right; } .sheet tfoot td { background: #F4F7FA; padding: 10px 8px; }
+@media (max-width: 800px) { .itabs { grid-template-columns: 1fr 1fr; } .invpage { padding: 24px; } .invparties { grid-template-columns: 1fr; } }

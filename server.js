@@ -212,6 +212,8 @@ function cleanBooking(f) {
     invoice_number: f.invoice_number?.trim() || null,
     client_email: EMAIL_RE.test((f.client_email || '').trim()) ? f.client_email.trim() : null,
     requested_phone: f.requested_phone?.trim() || null,
+    exam_type: f.exam_type?.trim() || null,
+    attorney_name: f.attorney_name?.trim() || null,
     client_sms_ok: f.client_sms_ok ? 1 : 0,
     nurse_notes: f.nurse_notes?.trim() || null,
     folder_sent: f.folder_sent ? 1 : 0,
@@ -255,7 +257,7 @@ function candidates(b) {
 
 const BOOKING_COLS = ['dme_date', 'dme_time', 'law_firm', 'requested_by', 'requested_email', 'client_name', 'client_phone', 'address', 'city', 'state', 'doctor',
   'demand_status', 'response_status', 'client_called', 'summary_sent', 'cancelled', 'notes', 'firm_id', 'source',
-  'date_received', 'language', 'fee', 'missing_info', 'invoice_approved', 'report_received', 'invoice_number', 'nurse_id', 'client_email', 'nurse_notes', 'folder_sent', 'marked_complete', 'nurse_paid', 'requested_phone', 'client_sms_ok'];
+  'date_received', 'language', 'fee', 'missing_info', 'invoice_approved', 'report_received', 'invoice_number', 'nurse_id', 'client_email', 'nurse_notes', 'folder_sent', 'marked_complete', 'nurse_paid', 'requested_phone', 'client_sms_ok', 'exam_type', 'attorney_name'];
 function insertBooking(b) {
   const row = Object.fromEntries(BOOKING_COLS.map((c) => [c, b[c] ?? null]));
   row.source = b.source || 'staff';
@@ -644,6 +646,88 @@ async function handle(req, res) {
     db.prepare("UPDATE bookings SET client_called = 1, client_called_at = datetime('now') WHERE id = ?").run(Number(mm[1]));
     return redirect(res, `/?msg=${encodeURIComponent('Prep call marked done.')}`);
   }
+  // ---------- booking page: team notes, billing, invoice, files ----------
+  if ((mm = p.match(/^\/bookings\/(\d+)\/(activity|billing|invoice|invoice-email|paid|files\.zip)$/))) {
+    const id = Number(mm[1]);
+    const b = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(id);
+    if (!b) return send(res, 404, V.notFound());
+    const back = (t, tab = '') => redirect(res, `/bookings/${id}?msg=${encodeURIComponent(t)}${tab ? '#' + tab : ''}`);
+    const items = () => db.prepare('SELECT * FROM invoice_items WHERE booking_id = ? ORDER BY sort, id').all(id);
+    const total = (list) => list.reduce((n, x) => n + x.qty * x.price, 0);
+    const ensureInvoiceNo = () => {
+      if (b.invoice_number) return b.invoice_number;
+      const no = `N-${id}`;
+      db.prepare('UPDATE bookings SET invoice_number = ? WHERE id = ?').run(no, id);
+      return (b.invoice_number = no);
+    };
+    if (mm[2] === 'activity' && m === 'POST') {
+      const f = await readBody(req);
+      const body = String(f.body || '').trim().slice(0, 4000);
+      if (!body) return back('Type a note first.');
+      if (f.to === 'nurse' && b.nurse_id) {
+        db.prepare("INSERT INTO exam_notes (booking_id, nurse_id, author, body) VALUES (?, ?, 'office', ?)").run(id, b.nurse_id, body);
+        return back('Message sent to the nurse. She sees it in her app.');
+      }
+      db.prepare('INSERT INTO booking_activity (booking_id, body) VALUES (?, ?)').run(id, body);
+      return back('Note added.');
+    }
+    if (mm[2] === 'billing' && m === 'POST') {
+      const f = await readBody(req);
+      db.prepare('UPDATE bookings SET billing_address = ?, work_completed = ?, invoice_number = ?, invoice_approved = ? WHERE id = ?')
+        .run(String(f.billing_address || '').trim().slice(0, 500) || null, String(f.work_completed || '').trim().slice(0, 4000) || null,
+          String(f.invoice_number || '').trim().slice(0, 40) || null, f.invoice_approved ? 1 : 0, id);
+      db.prepare('DELETE FROM invoice_items WHERE booking_id = ?').run(id);
+      const ins = db.prepare('INSERT INTO invoice_items (booking_id, code, name, qty, price, sort) VALUES (?, ?, ?, ?, ?, ?)');
+      for (let i = 0; i < 30; i++) {
+        const name = String(f[`item_name_${i}`] || '').trim();
+        if (!name) continue;
+        const qty = Math.max(0, Number(String(f[`item_qty_${i}`] || '1').replace(/[^0-9.]/g, '')) || 0);
+        const price = Number(String(f[`item_price_${i}`] || '0').replace(/[^0-9.-]/g, '')) || 0;
+        ins.run(id, String(f[`item_code_${i}`] || '').trim().slice(0, 30) || null, name.slice(0, 200), qty, price, i);
+      }
+      const t = total(items());
+      if (t) db.prepare('UPDATE bookings SET fee = ? WHERE id = ?').run(t.toFixed(2), id);
+      if (f.produce) return redirect(res, `/bookings/${id}/invoice`);
+      return back('Invoice saved.', 'invoice');
+    }
+    if (mm[2] === 'invoice' && m === 'GET') {
+      let list = items();
+      if (!list.length && V.feeNumber(b.fee)) list = [{ code: 'DME', name: 'Certified nurse observer: defense medical exam', qty: 1, price: Number(V.feeNumber(b.fee)) }];
+      const no = ensureInvoiceNo();
+      return send(res, 200, V.invoiceDocument({ ...b, invoice_number: no }, list, total(list), mailer.enabled()));
+    }
+    if (mm[2] === 'invoice-email' && m === 'POST') {
+      if (!b.requested_email) return back('Add the law firm email first (Exam details).', 'invoice');
+      let list = items();
+      if (!list.length && V.feeNumber(b.fee)) list = [{ name: 'Certified nurse observer: defense medical exam', qty: 1, price: Number(V.feeNumber(b.fee)) }];
+      const no = ensureInvoiceNo();
+      const $ = (n) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const lines = list.map((x) => `  ${x.name}${x.qty !== 1 ? ` (${x.qty} x ${$(x.price)})` : ''}: ${$(x.qty * x.price)}`).join('\n');
+      mailer.queueEmail({ to: b.requested_email, kind: 'invoice', bookingId: id, recipient: 'firm', subject: `Invoice ${no}: ${b.client_name}, DME ${b.dme_date}`,
+        text: `Hello${b.requested_by ? ' ' + String(b.requested_by).split(' ')[0] : ''},\n\nPlease find the invoice for ${b.client_name}'s defense medical exam on ${b.dme_date}${b.doctor ? ` with ${b.doctor}` : ''}.\n\nInvoice: ${no}\n${lines}\nTotal: ${$(total(list))}\n\nQuestions about this invoice? Reply to this email or call 1-833-WE-DO-DME’s.\n\nThank you,\nNutris Legal Nurse Consultants` });
+      db.prepare("UPDATE bookings SET invoice_sent_at = datetime('now') WHERE id = ?").run(id);
+      return back(mailer.enabled() ? `Invoice ${no} emailed to ${b.requested_email}.` : `Invoice ${no} saved to send once email is set up.`, 'invoice');
+    }
+    if (mm[2] === 'paid' && m === 'POST') {
+      db.prepare(`UPDATE bookings SET paid_at = ${b.paid_at ? 'NULL' : "datetime('now')"} WHERE id = ?`).run(id);
+      return back(b.paid_at ? 'Marked as not paid.' : 'Marked as paid.', 'invoice');
+    }
+    if (mm[2] === 'files.zip' && m === 'GET') {
+      const docs = db.prepare('SELECT * FROM documents WHERE booking_id = ? ORDER BY created_at').all(id);
+      if (!docs.length) return back('No files to download yet.', 'files');
+      const safe = String(b.client_name || 'booking').replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '_') || 'booking';
+      res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${safe}_${b.dme_date}_files.zip"`, 'X-Content-Type-Options': 'nosniff' });
+      return require('./lib/zip').streamZip(res, docs.map((d) => ({ name: d.filename, path: path.join(db.DOCS_DIR, path.basename(d.stored)) })));
+    }
+    return redirect(res, `/bookings/${id}`);
+  }
+  if (p === '/invoices' && m === 'GET') {
+    const show = ['ready', 'invoiced', 'paid', 'upcoming', 'all'].includes(url.searchParams.get('show')) ? url.searchParams.get('show') : 'ready';
+    const month = /^\d{4}-\d{2}$/.test(url.searchParams.get('m') || '') ? url.searchParams.get('m') : '';
+    const rows = db.prepare(`${BOOKING_SELECT.replace('SELECT b.*,', 'SELECT b.*, (SELECT SUM(qty * price) FROM invoice_items i WHERE i.booking_id = b.id) AS items_total,')} WHERE b.cancelled = 0 ${month ? 'AND substr(b.dme_date, 1, 7) = ?' : ''} ORDER BY b.dme_date DESC, b.dme_time LIMIT 3000`).all(...(month ? [month] : []));
+    const months = db.prepare('SELECT DISTINCT substr(dme_date, 1, 7) AS m FROM bookings ORDER BY m DESC LIMIT 24').all().map((r) => r.m);
+    return send(res, 200, V.invoicesPage(rows, show, month, months, msg));
+  }
   if ((mm = p.match(/^\/bookings\/(\d+)\/everyone$/)) && m === 'POST') {
     const id = Number(mm[1]);
     const b = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(id);
@@ -687,8 +771,10 @@ async function handle(req, res) {
       const notes = db.prepare(NOTE_SELECT + ' WHERE x.booking_id = ? ORDER BY x.created_at').all(id);
       db.prepare("UPDATE exam_notes SET read_at = datetime('now') WHERE booking_id = ? AND author = 'nurse' AND read_at IS NULL").run(id);
       V.setUnread(db.prepare("SELECT COUNT(*) c FROM exam_notes WHERE author = 'nurse' AND read_at IS NULL").get().c);
-      const reminders = db.prepare("SELECT * FROM outbox WHERE booking_id = ? AND kind = 'reminder' ORDER BY id DESC LIMIT 30").all(id);
-      return send(res, 200, V.bookingPage(b, nurse, candidates(b), msg, docs, notes, reminders));
+      const outbox = db.prepare('SELECT * FROM outbox WHERE booking_id = ? ORDER BY id DESC LIMIT 100').all(id);
+      const team = db.prepare('SELECT * FROM booking_activity WHERE booking_id = ? ORDER BY id DESC').all(id);
+      const items = db.prepare('SELECT * FROM invoice_items WHERE booking_id = ? ORDER BY sort, id').all(id);
+      return send(res, 200, V.bookingPage(b, nurse, candidates(b), msg, docs, notes, outbox, { team, items }));
     }
     if (m === 'POST' && mm[3] === 'assign') {
       const f = await readBody(req);
@@ -720,7 +806,7 @@ async function handle(req, res) {
         address=:address, city=:city, state=:state, doctor=:doctor, demand_status=:demand_status, response_status=:response_status, client_called=:client_called,
         summary_sent=:summary_sent, cancelled=:cancelled, notes=:notes, date_received=:date_received, language=:language, fee=:fee, missing_info=:missing_info,
         invoice_approved=:invoice_approved, report_received=:report_received, invoice_number=:invoice_number, client_email=:client_email, nurse_notes=:nurse_notes,
-        folder_sent=:folder_sent, marked_complete=:marked_complete, nurse_paid=:nurse_paid, requested_phone=:requested_phone, client_sms_ok=:client_sms_ok WHERE id=:id`).run({ ...c, id });
+        folder_sent=:folder_sent, marked_complete=:marked_complete, nurse_paid=:nurse_paid, requested_phone=:requested_phone, client_sms_ok=:client_sms_ok, exam_type=:exam_type, attorney_name=:attorney_name WHERE id=:id`).run({ ...c, id });
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Saved.')}`);
     }
   }
