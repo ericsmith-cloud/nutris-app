@@ -793,3 +793,31 @@ body.invdoc { background: #E3E9EF; }
 .dgrid.one .dx .dxc, .dgrid.one .dx .dxn { font-size: 12.5px; }
 .calcard .dgrid { margin-top: 4px; }
 .dlistwrap { margin-top: 12px; } .dlistwrap > summary { cursor:pointer; color: var(--teal); font-weight: 600; margin-bottom: 8px; }
+
+/* booking page tweaks */
+.jobbottom { margin-top: 14px; } .jobbottom .needs .ngrid { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.changenurse { margin-top: 12px; } .changenurse > summary { display:inline-block; list-style:none; cursor:pointer; } .changenurse > summary::-webkit-details-marker { display:none; }
+.changenurse[open] > summary { margin-bottom: 10px; }
+
+/* ---------- Hourly sheet (office spreadsheet look) ---------- */
+.hhead { display:flex; justify-content:space-between; align-items:center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; } .hhead h2 { margin: 0; }
+.hpal { display:flex; align-items:center; gap: 5px; }
+.hsw { width: 22px; height: 22px; border-radius: 5px; border: 1px solid rgba(0,0,0,.25); cursor:pointer; padding: 0; }
+.hsw.clear { background:#fff; font-size: 11px; color: #555; }
+.hscroll { overflow-x: auto; border: 1px solid #000; }
+.hsheet { border-collapse: collapse; font: 14px/1.25 Calibri, Carlito, "Segoe UI", Arial, sans-serif; min-width: 1500px; width: 100%; }
+.hsheet th { background:#000; color:#fff; font-weight: 700; padding: 8px 6px; text-align:center; border: 1px solid #333; position: sticky; top: 0; white-space: nowrap; }
+.hsheet td { background: #FFFF00; color:#000; border: 1px solid #000; padding: 6px 5px; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: clip; vertical-align: bottom; height: 34px; }
+.hsheet td.r { text-align: right; }
+.hsheet td[contenteditable]:focus { outline: 2px solid #1A73E8; outline-offset: -2px; background: #fff; white-space: normal; overflow: visible; }
+.hsheet td.sel { box-shadow: inset 0 0 0 2px #1A73E8; }
+.hsheet .hrow { background: #F3F3F3; color: #555; text-align:center; width: 34px; min-width: 34px; font-size: 12px; border-color: #C8C8C8; } .hsheet .hrow a { color: #1A5FB4; text-decoration:none; font-weight: 700; }
+.hsheet th.hrow { background: #F3F3F3; }
+.hsheet .hnurse a { color:#000; text-decoration:none; display:block; } .hsheet .hnurse.need a { color: #C00000; font-weight: 700; }
+.hsheet tr.cx td:not(.hrow) { background: #20124D; color:#fff; text-decoration: line-through; } .hsheet tr.cx .hnurse a { color:#fff; }
+.hsheet tr.off td:not(.hrow) { background: #FF9900; color:#000; text-decoration: line-through; font-weight: 700; }
+.hsheet td.hl-magenta, .hsw.hl-magenta { background: #FF00FF !important; } .hsheet td.hl-cyan, .hsw.hl-cyan { background: #00FFFF !important; }
+.hsheet td.hl-red, .hsw.hl-red { background: #FF0000 !important; } .hsheet td.hl-blue, .hsw.hl-blue { background: #A4C2F4 !important; }
+.hsheet td.hl-green, .hsw.hl-green { background: #00FF00 !important; } .hsheet td.hl-orange, .hsw.hl-orange { background: #FF9900 !important; }
+.hsheet tr.cx td[class*="hl-"] { color:#000; }
+.hempty { text-align:center; background:#fff !important; color: #667480 !important; }

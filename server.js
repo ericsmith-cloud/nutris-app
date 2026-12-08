@@ -10,7 +10,7 @@ const NV = require('./lib/nurseviews');
 const FV = require('./lib/firmviews');
 const mailer = require('./lib/mailer');
 const auto = require('./lib/auto');
-const { STATES, DOC_STATUSES, MISSING, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
+const { STATES, DOC_STATUSES, MISSING, prettyTime, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
 const { readRaw, parseMultipart } = require('./lib/multipart');
 const { readNurses, readFirms, readBookings } = require('./lib/importer');
 
@@ -602,7 +602,8 @@ async function handle(req, res) {
     let calRows = db.prepare(`${BOOKING_SELECT} WHERE b.dme_date BETWEEN ? AND ? ORDER BY b.dme_date, b.dme_time`).all(from, to);
     if (fNurse) calRows = calRows.filter((b) => b.nurse_name === fNurse);
     if (fState) calRows = calRows.filter((b) => b.state === fState);
-    data.cal = { view, date: calDate, rows: calRows, filters: { nurse: fNurse, state: fState,
+    const calAway = db.prepare('SELECT o.*, n.name FROM time_off o JOIN nurses n ON n.id = o.nurse_id WHERE o.start_date <= ? AND o.end_date >= ? ORDER BY n.name').all(calDate, calDate);
+    data.cal = { away: calAway, view, date: calDate, rows: calRows, filters: { nurse: fNurse, state: fState,
       nurses: db.prepare('SELECT DISTINCT name FROM nurses WHERE active = 1 ORDER BY name').all().map((r) => r.name),
       states: db.prepare('SELECT DISTINCT state FROM bookings ORDER BY state').all().map((r) => r.state) } };
     data.accounts = accountsHtml('today');
@@ -645,6 +646,48 @@ async function handle(req, res) {
   if ((mm = p.match(/^\/bookings\/(\d+)\/called$/)) && m === 'POST') {
     db.prepare("UPDATE bookings SET client_called = 1, client_called_at = datetime('now') WHERE id = ?").run(Number(mm[1]));
     return redirect(res, `/?msg=${encodeURIComponent('Prep call marked done.')}`);
+  }
+  // Hourly sheet: save one cell (value or highlight color).
+  if ((mm = p.match(/^\/bookings\/(\d+)\/cell$/)) && m === 'POST') {
+    const json = (o, code = 200) => send(res, code, JSON.stringify(o), { 'Content-Type': 'application/json; charset=utf-8' });
+    const id = Number(mm[1]);
+    const b = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+    if (!b) return json({ error: 'Booking not found' }, 404);
+    let j = {};
+    try { j = JSON.parse((await readRaw(req, 20000)).toString('utf8') || '{}'); } catch (e) { return json({ error: 'Bad request' }, 400); }
+    const TEXT = ['law_firm', 'client_name', 'client_phone', 'language', 'fee', 'requested_by', 'requested_email', 'city', 'doctor', 'notes', 'missing_info'];
+    const field = String(j.field || '');
+    if (![...TEXT, 'dme_date', 'date_received', 'dme_time', 'nurse'].includes(field)) return json({ error: 'That cell cannot be edited here' }, 400);
+    if ('color' in j) {
+      const color = ['magenta', 'cyan', 'red', 'blue', 'green', 'orange'].includes(j.color) ? j.color : '';
+      let colors = {}; try { colors = JSON.parse(b.cell_colors || '{}'); } catch (e) { colors = {}; }
+      if (color) colors[field] = color; else delete colors[field];
+      db.prepare('UPDATE bookings SET cell_colors = ? WHERE id = ?').run(JSON.stringify(colors), id);
+      return json({ ok: true });
+    }
+    if (field === 'nurse') return json({ error: 'Open the booking to change the nurse' }, 400);
+    const raw = String(j.value ?? '').trim().slice(0, 2000);
+    const imp = require('./lib/importer');
+    let value = raw || null, shown = raw, reload = false;
+    if (field === 'dme_date' || field === 'date_received') {
+      const year = Number((b[field] || b.dme_date || today()).slice(0, 4));
+      value = raw ? imp.toDate(raw, year) : null;
+      if (raw && !value) return json({ error: 'Type the date like 1207 or 12/7' });
+      if (field === 'dme_date' && !value) return json({ error: 'The exam date is required' });
+      shown = value ? value.slice(5, 7) + value.slice(8, 10) : '';
+      reload = field === 'dme_date' && value !== b.dme_date;
+    } else if (field === 'dme_time') {
+      value = raw ? imp.toTime(raw) : null;
+      if (raw && !value) return json({ error: 'Type the time like 9:00 AM' });
+      shown = prettyTime(value);
+      reload = value !== b.dme_time;
+    } else if (field === 'client_name' && !value) {
+      return json({ error: 'The client name is required' });
+    } else if (field === 'requested_email' && value && !EMAIL_RE.test(value)) {
+      return json({ error: 'That is not a valid email' });
+    }
+    db.prepare(`UPDATE bookings SET ${field} = ? WHERE id = ?`).run(value, id);
+    return json({ ok: true, shown: shown || '', reload });
   }
   // ---------- booking page: team notes, billing, invoice, files ----------
   if ((mm = p.match(/^\/bookings\/(\d+)\/(activity|billing|invoice|invoice-email|paid|files\.zip)$/))) {
