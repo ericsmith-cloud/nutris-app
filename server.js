@@ -351,6 +351,31 @@ async function handle(req, res) {
     db.prepare('INSERT INTO firm_users (name, email, phone, firm_name, password_hash) VALUES (?, ?, ?, ?, ?)').run(v.name, v.email, v.phone || null, v.firm_name, hashPassword(f.password));
     return send(res, 200, FV.signupDone('firm'));
   }
+  // Twilio calls this when someone replies to a Nutris text. STOP turns texts off for that number;
+  // every reply is forwarded to the office inbox so nothing is missed.
+  if (p === '/twilio/inbound' && m === 'POST') {
+    const f = await readBody(req);
+    if (!mailer.twilioSignatureOk(appUrl(req) + req.url, f, req.headers['x-twilio-signature'])) return send(res, 403, 'Forbidden', { 'Content-Type': 'text/plain' });
+    const from = String(f.From || '');
+    const last10 = from.replace(/\D/g, '').slice(-10);
+    const word = String(f.Body || '').trim().toUpperCase();
+    const like = (col) => `substr(replace(replace(replace(replace(replace(${col}, '-', ''), ' ', ''), '(', ''), ')', ''), '+', ''), -10) = ?`;
+    let who = '';
+    if (last10.length === 10) {
+      const n = db.prepare(`SELECT name FROM nurses WHERE ${like('phone')}`).get(last10);
+      const c = db.prepare(`SELECT client_name, law_firm FROM bookings WHERE ${like('client_phone')} ORDER BY dme_date DESC`).get(last10);
+      const r = db.prepare(`SELECT requested_by, law_firm FROM bookings WHERE ${like('requested_phone')} ORDER BY dme_date DESC`).get(last10);
+      who = n ? `nurse ${n.name}` : c ? `client ${c.client_name} (${c.law_firm || ''})` : r ? `${r.requested_by || 'contact'} at ${r.law_firm || ''}` : '';
+      if (['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'REVOKE', 'OPTOUT'].includes(word)) {
+        db.prepare(`UPDATE nurses SET sms_consent_at = NULL WHERE ${like('phone')}`).run(last10);
+        db.prepare(`UPDATE bookings SET client_sms_ok = 0 WHERE ${like('client_phone')}`).run(last10);
+        db.prepare(`UPDATE bookings SET requested_sms_at = NULL WHERE ${like('requested_phone')}`).run(last10);
+      }
+    }
+    mailer.queueEmail({ to: V.OFFICE_EMAIL, kind: 'text-reply', subject: `Text reply from ${who || from}`,
+      text: `${who ? who + ' ' : ''}(${from}) replied to a Nutris text:\n\n${String(f.Body || '').slice(0, 1600)}\n\nReplies to the app's text number are not seen by anyone unless forwarded here. Call or text them back from the office line.` });
+    return send(res, 200, '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', { 'Content-Type': 'text/xml' });
+  }
   if (p === '/help/ask' && m === 'POST') {
     const ip = clientIp();
     const now = Date.now();
@@ -830,7 +855,7 @@ async function handle(req, res) {
       const body = String(f.text_body || '').trim().slice(0, 480);
       if (!c.phone || !body) return back('No phone number or message to text.');
       mailer.queueText({ to: c.phone, text: body, kind: 'reminder', bookingId: id, recipient: who });
-      return back(`Text to the ${label} saved. Texts send once a texting service is connected.`);
+      return back(mailer.textEnabled() ? `Text sent to the ${label}.` : `Text to the ${label} saved. Texts send once Twilio is connected.`);
     }
     const body = String(f.email_body || '').trim().slice(0, 8000);
     const subject = String(f.subject || '').trim().slice(0, 200) || `Nutris: ${b.client_name}`;
@@ -1032,6 +1057,13 @@ async function handle(req, res) {
     const shown = nq ? new Set(nq === 'none' ? [] : nq.split(',').map(Number).filter((x) => !Number.isNaN(x))) : null;
     return send(res, 200, require('./lib/dispatch').dispatchPage({ view, date, rows, nurses, jobs, shown }));
   }
+  if (p === '/automations/test-text' && m === 'POST') {
+    const f = await readBody(req);
+    const to = mailer.e164(f.phone);
+    if (!to) return redirect(res, `/automations?msg=${encodeURIComponent('Type a 10-digit mobile number.')}`);
+    mailer.queueText({ to: f.phone, kind: 'test', text: 'Nutris test: texting from the Nutris app is working. Reply STOP to opt out.' });
+    return redirect(res, `/automations?msg=${encodeURIComponent(mailer.textEnabled() ? `Test text sent to ${f.phone}. Check the phone, then All emails & texts for its status.` : 'Twilio is not connected yet, so the test text was saved, not sent.')}`);
+  }
   if (p === '/automations') {
     if (m === 'POST') {
       const f = await readBody(req);
@@ -1044,7 +1076,7 @@ async function handle(req, res) {
       return redirect(res, `/automations?msg=${encodeURIComponent(note)}`);
     }
     const recent = db.prepare("SELECT * FROM outbox WHERE kind = 'auto' ORDER BY id DESC LIMIT 100").all();
-    return send(res, 200, FV.automationsPage(auto.getSettings(), auto.RULES, recent, mailer.enabled(), msg));
+    return send(res, 200, FV.automationsPage(auto.getSettings(), auto.RULES, recent, mailer.enabled(), msg, { textOn: mailer.textEnabled(), hook: `${appUrl(req)}/twilio/inbound` }));
   }
   if (p === '/emails' && m === 'GET') return send(res, 200, FV.outboxPage(db.prepare('SELECT * FROM outbox ORDER BY id DESC LIMIT 300').all(), mailer.enabled()));
   if ((mm = p.match(/^\/accounts\/(firm|nurse)\/(\d+)$/)) && m === 'POST') {
