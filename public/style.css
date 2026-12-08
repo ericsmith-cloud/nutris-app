@@ -863,3 +863,5 @@ body.dragging::after { content: 'Drop to upload'; position: fixed; inset: 10px; 
 
 .addlogin { display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 14px; align-items:end; } .addlogin .check { display:flex; align-items:center; gap: 8px; } .addlogin .check input { width:auto; }
 .temppw { background: #fff; border: 1px solid var(--line); padding: 2px 8px; border-radius: 6px; font-size: 15px; letter-spacing: .5px; user-select: all; } .rowbtns { display:flex; gap: 6px; align-items:center; flex-wrap:wrap; }
+
+.fi-event .fic { background: #E8F1FB; } .fi-event .fib { color: var(--ink, #1c2733); }

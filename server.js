@@ -10,7 +10,7 @@ const NV = require('./lib/nurseviews');
 const FV = require('./lib/firmviews');
 const mailer = require('./lib/mailer');
 const auto = require('./lib/auto');
-const { STATES, DOC_STATUSES, MISSING, prettyTime, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
+const { STATES, DOC_STATUSES, MISSING, prettyTime, prettyDate, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
 const { readRaw, parseMultipart } = require('./lib/multipart');
 const { readNurses, readFirms, readBookings } = require('./lib/importer');
 
@@ -46,6 +46,37 @@ function appUrl(req) {
 const FIRM_DOC_KINDS = ['demand', 'response', 'other'];
 
 // Build and save a booking from a firm's form (public link or firm account). Returns { error } or { id, b }.
+// Job Notes: the app records what happens to a booking (nurse assigned, details changed, files removed, paid...).
+function logEvent(bookingId, text) {
+  try { db.prepare("INSERT INTO booking_activity (booking_id, body, kind) VALUES (?, ?, 'event')").run(bookingId, String(text).slice(0, 1000)); } catch (e) { /* never block the action */ }
+}
+const EVENT_FIELDS = [['dme_date', 'Exam date'], ['dme_time', 'Exam time'], ['client_name', 'Client'], ['client_phone', 'Client phone'], ['client_email', 'Client email'], ['law_firm', 'Law firm'],
+  ['attorney_name', 'Attorney'], ['requested_by', 'Contact'], ['requested_email', 'Contact email'], ['requested_phone', 'Contact mobile'], ['address', 'Address'], ['city', 'City'], ['state', 'State'], ['zip', 'ZIP'],
+  ['doctor', 'Doctor'], ['exam_type', 'Type of exam'], ['language', 'Language'], ['fee', 'Fee'], ['demand_status', 'Demand letter'], ['response_status', 'Response letter'], ['invoice_number', 'Invoice number'],
+  ['notes', 'Notes'], ['missing_info', 'Missing info'], ['nurse_notes', 'Instructions for the nurse']];
+const EVENT_FLAGS = [['client_called', 'Prep call done'], ['summary_sent', 'Summary sent'], ['client_sms_ok', 'Client agreed to texts'], ['invoice_approved', 'Invoice approved'], ['report_received', 'Report received'],
+  ['folder_sent', 'Folder sent'], ['marked_complete', 'Marked complete'], ['nurse_paid', 'Nurse paid']];
+function eventValue(field, v) {
+  if (v == null || v === '') return 'blank';
+  if (field === 'dme_date') return prettyDate(v);
+  if (field === 'dme_time') return prettyTime(v);
+  const s = String(v).replace(/\s+/g, ' ');
+  return s.length > 60 ? s.slice(0, 57) + '…' : s;
+}
+function logChanges(id, before, after, where = '') {
+  const parts = [];
+  for (const [k, label] of EVENT_FIELDS) {
+    if (!(k in after)) continue;
+    if (String(before[k] ?? '') !== String(after[k] ?? '')) parts.push(['notes', 'missing_info', 'nurse_notes'].includes(k) ? `${label} updated` : `${label}: ${eventValue(k, before[k])} → ${eventValue(k, after[k])}`);
+  }
+  for (const [k, label] of EVENT_FLAGS) {
+    if (!(k in after)) continue;
+    if (!!Number(before[k]) !== !!Number(after[k])) parts.push(`${label}: ${Number(after[k]) ? 'yes' : 'no'}`);
+  }
+  if ('cancelled' in after && !!Number(before.cancelled) !== !!Number(after.cancelled)) logEvent(id, Number(after.cancelled) ? 'Booking cancelled' : 'Booking restored (no longer cancelled)');
+  if (parts.length) logEvent(id, `Details changed${where}: ${parts.join('; ')}`);
+}
+
 function formBooking(f, files, { lawFirm, firmId, firmUserId = null }) {
   const b = cleanBooking({ ...f, demand_status: f.demand_status, response_status: f.response_status });
   if (lawFirm) b.law_firm = lawFirm;
@@ -68,6 +99,7 @@ function formBooking(f, files, { lawFirm, firmId, firmUserId = null }) {
   const id = insertBooking(b);
   if (f.sms_consent && b.requested_phone) db.prepare("UPDATE bookings SET requested_sms_at = datetime('now') WHERE id = ?").run(id);
   if (firmUserId) db.prepare('UPDATE bookings SET firm_user_id = ? WHERE id = ?').run(firmUserId, id);
+  logEvent(id, `Request received from ${b.requested_by || 'the law firm'}${b.law_firm ? ` at ${b.law_firm}` : ''} (${firmUserId ? 'law firm account' : 'booking form'})`);
   for (const k of ['demand', 'response']) saveDoc(id, k, files[`${k}_file`], FIRM_FILE_MAX, 'firm');
   return { id, b };
 }
@@ -558,6 +590,7 @@ async function handle(req, res) {
         return redirect(res, `/nurse/b/${id}?msg=${encodeURIComponent('Note sent to Nutris.')}#notes`);
       }
       if (m === 'POST' && mm[3] === 'called' && !b.cancelled) {
+        if (!b.client_called) logEvent(id, `Prep call marked done by ${nurse.name}`);
         db.prepare("UPDATE bookings SET client_called = 1, client_called_at = datetime('now') WHERE id = ?").run(id);
         return redirect(res, `/nurse/b/${id}?msg=${encodeURIComponent('Marked as called. The office can see it.')}`);
       }
@@ -656,6 +689,7 @@ async function handle(req, res) {
     b.date_received = b.date_received || today();
     if (!b.dme_date || !b.client_name || !b.state) return send(res, 400, V.layout('Missing info', '<section class="card"><p>Date, client name and state are required. <a href="javascript:history.back()">Go back</a></p></section>'));
     const newId = insertBooking(b);
+    logEvent(newId, 'Booking added by the office');
     return redirect(res, `/bookings/${newId}?msg=${encodeURIComponent('Booking saved. Pick a nurse below.')}`);
   }
 
@@ -673,6 +707,7 @@ async function handle(req, res) {
   }
   if ((mm = p.match(/^\/bookings\/(\d+)\/called$/)) && m === 'POST') {
     db.prepare("UPDATE bookings SET client_called = 1, client_called_at = datetime('now') WHERE id = ?").run(Number(mm[1]));
+    logEvent(Number(mm[1]), 'Prep call marked done');
     return redirect(res, `/?msg=${encodeURIComponent('Prep call marked done.')}`);
   }
   // Remove a file from a booking (kept in Deleted files so it can be restored), or restore it.
@@ -686,6 +721,7 @@ async function handle(req, res) {
       if (!d) return back('File not found.');
       db.prepare(`INSERT OR REPLACE INTO deleted_documents (${COLS}) SELECT ${COLS} FROM documents WHERE id = ?`).run(docId);
       db.prepare('DELETE FROM documents WHERE id = ?').run(docId);
+      logEvent(id, `File deleted: ${d.filename} (can be restored under Deleted files)`);
       return back(`${d.filename} deleted. You can restore it under Deleted files.`);
     }
     const d = db.prepare('SELECT * FROM deleted_documents WHERE id = ? AND booking_id = ?').get(docId, id);
@@ -693,10 +729,12 @@ async function handle(req, res) {
     if (mm[2] === 'restore') {
       db.prepare(`INSERT INTO documents (${COLS}) SELECT ${COLS} FROM deleted_documents WHERE id = ?`).run(docId);
       db.prepare('DELETE FROM deleted_documents WHERE id = ?').run(docId);
+      logEvent(id, `File restored: ${d.filename}`);
       return back(`${d.filename} restored.`);
     }
     db.prepare('DELETE FROM deleted_documents WHERE id = ?').run(docId);
     try { fs.unlinkSync(path.join(db.DOCS_DIR, path.basename(d.stored))); } catch (e) { /* already gone */ }
+    logEvent(id, `File permanently deleted: ${d.filename}`);
     return back(`${d.filename} permanently deleted.`);
   }
   // Change a file's type from the Files tab.
@@ -749,6 +787,7 @@ async function handle(req, res) {
       return json({ error: 'That is not a valid email' });
     }
     db.prepare(`UPDATE bookings SET ${field} = ? WHERE id = ?`).run(value, id);
+    logChanges(id, b, { [field]: value }, ' on the Hourly sheet');
     return json({ ok: true, shown: shown || '', reload });
   }
   // ---------- booking page: team notes, billing, invoice, files ----------
@@ -792,6 +831,7 @@ async function handle(req, res) {
       }
       const t = total(items());
       if (t) db.prepare('UPDATE bookings SET fee = ? WHERE id = ?').run(t.toFixed(2), id);
+      logEvent(id, `Invoice saved${t ? `: total $${t.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ''}`);
       if (f.produce) return redirect(res, `/bookings/${id}/invoice`);
       return back('Invoice saved.', 'invoice');
     }
@@ -815,6 +855,7 @@ async function handle(req, res) {
     }
     if (mm[2] === 'paid' && m === 'POST') {
       db.prepare(`UPDATE bookings SET paid_at = ${b.paid_at ? 'NULL' : "datetime('now')"} WHERE id = ?`).run(id);
+      logEvent(id, b.paid_at ? 'Invoice marked as not paid' : 'Invoice marked as paid');
       return back(b.paid_at ? 'Marked as not paid.' : 'Marked as paid.', 'invoice');
     }
     if (mm[2] === 'files.zip' && m === 'GET') {
@@ -886,7 +927,9 @@ async function handle(req, res) {
       const f = await readBody(req);
       const n = db.prepare('SELECT * FROM nurses WHERE id = ?').get(Number(f.nurse_id));
       if (!n) return redirect(res, `/bookings/${id}`);
+      const prev = db.prepare('SELECT n.id, n.name FROM bookings b JOIN nurses n ON n.id = b.nurse_id WHERE b.id = ?').get(id);
       db.prepare('UPDATE bookings SET nurse_id = ?, client_called = 0 WHERE id = ?').run(n.id, id);
+      if (!prev) logEvent(id, `Nurse assigned: ${n.name}`); else if (prev.id !== n.id) logEvent(id, `Nurse changed from ${prev.name} to ${n.name}`);
       const autoSent = auto.onAssign(id, appUrl(req));
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(`${n.name} assigned.${autoSent ? ` ${autoSent} automatic message${autoSent > 1 ? 's' : ''} queued.` : ' Let the client know who their nurse is.'}`)}`);
     }
@@ -902,17 +945,21 @@ async function handle(req, res) {
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(`${saved} uploaded.`)}`);
     }
     if (m === 'POST' && mm[3] === 'unassign') {
+      const prev = db.prepare('SELECT n.name FROM bookings b JOIN nurses n ON n.id = b.nurse_id WHERE b.id = ?').get(id);
       db.prepare('UPDATE bookings SET nurse_id = NULL, client_called = 0 WHERE id = ?').run(id);
+      if (prev) logEvent(id, `Nurse removed: ${prev.name}`);
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Nurse removed.')}`);
     }
     if (m === 'POST' && !mm[3]) {
       const c = cleanBooking(await readBody(req));
       if (!c.dme_date || !c.client_name || !c.state) return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Date, client name and state are required.')}`);
+      const before = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
       db.prepare(`UPDATE bookings SET zip=:zip, dme_date=:dme_date, dme_time=:dme_time, law_firm=:law_firm, requested_by=:requested_by, requested_email=:requested_email, client_name=:client_name, client_phone=:client_phone,
         address=:address, city=:city, state=:state, doctor=:doctor, demand_status=:demand_status, response_status=:response_status, client_called=:client_called,
         summary_sent=:summary_sent, cancelled=:cancelled, notes=:notes, date_received=:date_received, language=:language, fee=:fee, missing_info=:missing_info,
         invoice_approved=:invoice_approved, report_received=:report_received, invoice_number=:invoice_number, client_email=:client_email, nurse_notes=:nurse_notes,
         folder_sent=:folder_sent, marked_complete=:marked_complete, nurse_paid=:nurse_paid, requested_phone=:requested_phone, client_sms_ok=:client_sms_ok, exam_type=:exam_type, attorney_name=:attorney_name WHERE id=:id`).run({ ...c, id });
+      if (before) logChanges(id, before, c);
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Saved.')}`);
     }
   }
