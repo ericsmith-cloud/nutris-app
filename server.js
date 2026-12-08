@@ -170,7 +170,7 @@ function passwordOk(p) {
 
 // ---------- responses ----------
 function send(res, status, html, headers = {}) {
-  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', ...headers });
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'same-origin', ...headers });
   res.end(html);
 }
 function redirect(res, to, headers = {}) {

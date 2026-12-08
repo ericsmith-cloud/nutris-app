@@ -823,3 +823,12 @@ body.invdoc { background: #E3E9EF; }
 .hempty { text-align:center; background:#fff !important; color: #667480 !important; }
 
 .hsheet th.hsort { cursor: pointer; user-select: none; } .hsheet th.hsort:hover { background: #222; } .harr { font-size: 10px; }
+
+/* job pop-up (booking opens over the page, like ServiceM8) */
+.jobpop { position: fixed; inset: 0; z-index: 100; background: rgba(11,23,32,.55); display:grid; place-items:center; }
+.jobpopbox { position: relative; width: min(1360px, 96vw); height: 94vh; background: #E3E9EF; border-radius: 14px; overflow: hidden; box-shadow: 0 24px 80px rgba(0,0,0,.45); }
+.jobpopbox iframe { width: 100%; height: 100%; border: 0; display:block; }
+.jobpopx { position:absolute; top: 10px; right: 14px; z-index: 2; width: 38px; height: 38px; border-radius: 50%; border: 0; background: #fff; color: var(--navy); font-size: 24px; line-height: 1; cursor:pointer; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+.jobpopx:hover { background: var(--bluebg); }
+html.inframe .top, html.inframe .foot, html.inframe .hw { display:none !important; }
+html.inframe main.wide { padding: 10px; } html.inframe .jobchips { padding-right: 48px; }
