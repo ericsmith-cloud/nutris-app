@@ -832,3 +832,5 @@ body.invdoc { background: #E3E9EF; }
 .jobpopx:hover { background: var(--bluebg); }
 html.inframe .top, html.inframe .foot, html.inframe .hw { display:none !important; }
 html.inframe main.wide { padding: 10px; } html.inframe .jobchips { padding-right: 48px; }
+
+.hsheet td.hlink a { color:#000; text-decoration:none; display:block; overflow:hidden; text-overflow: clip; } .hsheet td.hlink a:hover { text-decoration: underline; color: #0B4FA8; } .hsheet tr.cx td.hlink a { color:#fff; }
