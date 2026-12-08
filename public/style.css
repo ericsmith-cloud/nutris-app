@@ -781,3 +781,15 @@ body.invdoc { background: #E3E9EF; }
 .imonth select { font: inherit; padding: 6px 10px; border-radius: 8px; }
 .sheet .num { text-align: right; } .sheet tfoot td { background: #F4F7FA; padding: 10px 8px; }
 @media (max-width: 800px) { .itabs { grid-template-columns: 1fr 1fr; } .invpage { padding: 24px; } .invparties { grid-template-columns: 1fr; } }
+
+/* Day view, ServiceM8 style */
+.dgrid .dscroll { overflow-x: auto; }
+.dgrid.one .dhead, .dgrid.one .dbody, .dgrid.one .dallday { min-width: var(--minw, 100%); }
+.dgrid.one .dhead { position: static; background: #fff; }
+.dgrid.one .dday { text-align: right; padding: 14px 16px; }
+.dbig { font-size: 22px; font-weight: 700; color: var(--navy); } .dbig.tod { color: #3E9B2F; } .dbig small { font-size: 14px; }
+.dgrid.one .dx { font-size: 13px; padding: 4px 7px; border-left-width: 6px; }
+.dgrid.one .dx .dxt { font-size: 13.5px; font-weight: 500; } .dgrid.one .dx .dxf { font-size: 15px; line-height: 1.15; }
+.dgrid.one .dx .dxc, .dgrid.one .dx .dxn { font-size: 12.5px; }
+.calcard .dgrid { margin-top: 4px; }
+.dlistwrap { margin-top: 12px; } .dlistwrap > summary { cursor:pointer; color: var(--teal); font-weight: 600; margin-bottom: 8px; }
