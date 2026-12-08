@@ -849,3 +849,11 @@ body.dragging::after { content: 'Drop to upload'; position: fixed; inset: 10px; 
 .jview { position: fixed; inset: 0; z-index: 120; background: rgba(8,16,24,.9); display:flex; flex-direction:column; align-items:center; padding: 14px; gap: 12px; }
 .jviewbar { display:flex; align-items:center; gap: 10px; color:#fff; width: 100%; max-width: 1200px; } .jviewbar span { flex: 1; font-weight: 700; overflow:hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jview img { max-width: 100%; max-height: calc(100vh - 90px); object-fit: contain; border-radius: 8px; background:#fff; }
+
+/* view / delete files */
+.jacts form { display:inline; } .jdel { color: #B3261E !important; } .jdel:hover { background: #FCE8E6 !important; }
+.jview iframe { width: 100%; max-width: 1200px; flex: 1; border: 0; border-radius: 8px; background:#fff; }
+.jview video { max-width: 100%; max-height: calc(100vh - 90px); border-radius: 8px; background:#000; }
+.jview-audio { justify-content:flex-start; } .jview audio { width: min(640px, 100%); margin-top: 18vh; }
+.jtrash { margin-top: 12px; } .jtrash > summary { cursor:pointer; color: var(--muted); font-weight: 600; font-size: 14px; }
+.jtrow { display:flex; align-items:center; gap: 8px; padding: 8px 2px; border-top: 1px solid var(--line); font-size: 14px; } .jtrow span { flex: 1; min-width: 0; } .jtrow form { margin: 0; } .jtrow em { font-style: normal; }

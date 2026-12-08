@@ -647,6 +647,30 @@ async function handle(req, res) {
     db.prepare("UPDATE bookings SET client_called = 1, client_called_at = datetime('now') WHERE id = ?").run(Number(mm[1]));
     return redirect(res, `/?msg=${encodeURIComponent('Prep call marked done.')}`);
   }
+  // Remove a file from a booking (kept in Deleted files so it can be restored), or restore it.
+  if ((mm = p.match(/^\/bookings\/(\d+)\/doc-(delete|restore|purge)$/)) && m === 'POST') {
+    const f = await readBody(req);
+    const id = Number(mm[1]), docId = Number(f.doc_id);
+    const back = (t) => redirect(res, `/bookings/${id}?msg=${encodeURIComponent(t)}#files`);
+    const COLS = 'id, booking_id, kind, filename, stored, size, uploaded_by, created_at';
+    if (mm[2] === 'delete') {
+      const d = db.prepare('SELECT * FROM documents WHERE id = ? AND booking_id = ?').get(docId, id);
+      if (!d) return back('File not found.');
+      db.prepare(`INSERT OR REPLACE INTO deleted_documents (${COLS}) SELECT ${COLS} FROM documents WHERE id = ?`).run(docId);
+      db.prepare('DELETE FROM documents WHERE id = ?').run(docId);
+      return back(`${d.filename} deleted. You can restore it under Deleted files.`);
+    }
+    const d = db.prepare('SELECT * FROM deleted_documents WHERE id = ? AND booking_id = ?').get(docId, id);
+    if (!d) return back('File not found.');
+    if (mm[2] === 'restore') {
+      db.prepare(`INSERT INTO documents (${COLS}) SELECT ${COLS} FROM deleted_documents WHERE id = ?`).run(docId);
+      db.prepare('DELETE FROM deleted_documents WHERE id = ?').run(docId);
+      return back(`${d.filename} restored.`);
+    }
+    db.prepare('DELETE FROM deleted_documents WHERE id = ?').run(docId);
+    try { fs.unlinkSync(path.join(db.DOCS_DIR, path.basename(d.stored))); } catch (e) { /* already gone */ }
+    return back(`${d.filename} permanently deleted.`);
+  }
   // Change a file's type from the Files tab.
   if ((mm = p.match(/^\/bookings\/(\d+)\/doc-kind$/)) && m === 'POST') {
     const f = await readBody(req);
@@ -827,7 +851,8 @@ async function handle(req, res) {
       const outbox = db.prepare('SELECT * FROM outbox WHERE booking_id = ? ORDER BY id DESC LIMIT 100').all(id);
       const team = db.prepare('SELECT * FROM booking_activity WHERE booking_id = ? ORDER BY id DESC').all(id);
       const items = db.prepare('SELECT * FROM invoice_items WHERE booking_id = ? ORDER BY sort, id').all(id);
-      return send(res, 200, V.bookingPage(b, nurse, candidates(b), msg, docs, notes, outbox, { team, items }));
+      const trash = db.prepare('SELECT * FROM deleted_documents WHERE booking_id = ? ORDER BY deleted_at DESC').all(id);
+      return send(res, 200, V.bookingPage(b, nurse, candidates(b), msg, docs, notes, outbox, { team, items, trash }));
     }
     if (m === 'POST' && mm[3] === 'assign') {
       const f = await readBody(req);
@@ -1189,11 +1214,24 @@ async function handle(req, res) {
     const file = d && path.join(db.DOCS_DIR, path.basename(d.stored));
     if (!d || !fs.existsSync(file)) return send(res, 404, V.notFound());
     // Photos can be shown inside the app; everything else downloads.
-    const IMG = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png' };
+    const VIEW = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf', txt: 'text/plain; charset=utf-8',
+      mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', aac: 'audio/aac', ogg: 'audio/ogg', mp4: 'video/mp4', mov: 'video/quicktime' };
     const ext = String(d.filename).split('.').pop().toLowerCase();
-    if (url.searchParams.get('view') && IMG[ext]) {
-      res.writeHead(200, { 'Content-Type': IMG[ext], 'Content-Length': fs.statSync(file).size, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=3600',
-        'Content-Security-Policy': "default-src 'none'", 'Content-Disposition': `inline; filename="${d.filename.replace(/"/g, '')}"` });
+    if (url.searchParams.get('view') && VIEW[ext]) {
+      const size = fs.statSync(file).size;
+      const head = { 'Content-Type': VIEW[ext], 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=3600', 'Accept-Ranges': 'bytes',
+        'Content-Disposition': `inline; filename="${encodeURIComponent(d.filename)}"` };
+      if (ext !== 'pdf') head['Content-Security-Policy'] = "default-src 'none'; media-src 'self'; img-src 'self'; style-src 'unsafe-inline'";
+      // Audio and video players ask for a byte range so they can skip around.
+      const rg = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      if (rg && (rg[1] || rg[2])) {
+        let start = rg[1] ? Number(rg[1]) : Math.max(0, size - Number(rg[2]));
+        let end = rg[1] && rg[2] ? Math.min(Number(rg[2]), size - 1) : size - 1;
+        if (start >= size || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+        res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+        return fs.createReadStream(file, { start, end }).pipe(res);
+      }
+      res.writeHead(200, { ...head, 'Content-Length': size });
       return fs.createReadStream(file).pipe(res);
     }
     res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': fs.statSync(file).size, 'X-Content-Type-Options': 'nosniff',
