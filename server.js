@@ -52,7 +52,7 @@ const FIRM_DOC_KINDS = ['demand', 'response', 'other'];
 
 // Build and save a booking from a firm's form (public link or firm account). Returns { error } or { id, b }.
 // Job Notes: the app records what happens to a booking (nurse assigned, details changed, files removed, paid...).
-function nurseTextGroups(t) {
+function nurseTextGroups(t, base = '') {
   const rows = db.prepare(`SELECT b.id, b.client_name, b.dme_date, b.dme_time, b.client_called, b.report_received, n.id AS nid, n.name AS nname, n.phone AS nphone,
     (SELECT COUNT(*) FROM documents d WHERE d.booking_id = b.id AND d.kind = 'summary') AS has_summary,
     (SELECT COUNT(*) FROM documents d WHERE d.booking_id = b.id AND d.kind = 'audio') AS has_audio
@@ -69,12 +69,33 @@ function nurseTextGroups(t) {
     by.get(b.nid).items.push({ id: b.id, client: b.client_name || 'Client', date: b.dme_date, time: b.dme_time, when: before ? 'before' : 'after', need });
   }
   const groups = [...by.values()];
+  const shortName = (n) => { const w = String(n || 'Client').trim().split(/\s+/); return w.length > 1 ? `${w[0]} ${w[w.length - 1][0].toUpperCase()}.` : w[0]; };
+  const day = (ymd) => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const whenBefore = (i) => `${i.date === t ? 'TODAY' : i.date === addDays(t, 1) ? `tomorrow (${day(i.date)})` : day(i.date)}${i.time ? ' at ' + prettyTime(i.time) : ''}`;
+  const link = base ? `${base}/nurse` : '';
   for (const g of groups) {
     const first = String(g.name || '').split(' ')[0] || 'there';
-    const lines = g.items.map((i) => `- ${i.client}, ${prettyDate(i.date)}${i.when === 'before' && i.time ? ' at ' + prettyTime(i.time) : ''}: ${i.need.join(' and ')}`);
-    g.text = `Hi ${first}, this is Nutris. We still need:\n${lines.join('\n')}\nPlease update it in the Nutris app when you can. Thank you!`;
+    const before = g.items.filter((i) => i.when === 'before');
+    const after = g.items.filter((i) => i.when === 'after');
+    for (const i of g.items) i.short = shortName(i.client);
+    let body;
+    if (g.items.length === 1 && before.length) {
+      const i = before[0];
+      body = `Hi ${first}, it's Nutris. Friendly reminder: please call ${i.short} before the exam ${whenBefore(i)}, then mark the prep call done in the Nutris app.`;
+    } else if (g.items.length === 1) {
+      const i = after[0];
+      body = `Hi ${first}, it's Nutris. Thank you for covering ${i.short}'s exam on ${day(i.date)}. We still need your ${i.need.join(' and ')}. Could you upload ${i.need.length > 1 ? 'them' : 'it'} in the Nutris app today?`;
+    } else {
+      const parts = [`Hi ${first}, it's Nutris. A few things we still need from you:`];
+      if (before.length) parts.push(`\nPrep calls (please call the client, then mark it done):\n${before.map((i) => `- ${i.short}, exam ${whenBefore(i)}`).join('\n')}`);
+      if (after.length) parts.push(`\nFrom finished exams (please upload today):\n${after.map((i) => `- ${i.short}, ${day(i.date)}: ${i.need.join(' and ')}`).join('\n')}`);
+      body = parts.join('\n');
+    }
+    g.text = `${body}${link ? `\n\nNutris app: ${link}` : ''}\n\nThank you,\nNutris`;
+    g.urgent = before.some((i) => i.date <= addDays(t, 1));
     g.textedAt = sent.has(g.id) ? prettyStamp(sent.get(g.id)).split(', ').pop() : '';
   }
+  groups.sort((x, y) => (x.textedAt ? 1 : 0) - (y.textedAt ? 1 : 0) || (y.urgent ? 1 : 0) - (x.urgent ? 1 : 0) || x.name.localeCompare(y.name));
   return groups;
 }
 
@@ -1423,9 +1444,9 @@ async function handle(req, res) {
     return send(res, 200, FV.automationsPage(auto.getSettings(), auto.RULES, recent, mailer.enabled(), msg, { textOn: mailer.textEnabled(), hook: `${appUrl(req)}/twilio/inbound` }));
   }
   // Nurse texts sent from the office's own phone: who still owes what, before or after the exam.
-  if (p === '/texts' && m === 'GET') return send(res, 200, FV.nurseTextsPage(nurseTextGroups(t), msg));
+  if (p === '/texts' && m === 'GET') return send(res, 200, FV.nurseTextsPage(nurseTextGroups(t, appUrl(req)), msg));
   if ((mm = p.match(/^\/texts\/(\d+)\/done$/)) && m === 'POST') {
-    const g = nurseTextGroups(t).find((x) => x.id === Number(mm[1]));
+    const g = nurseTextGroups(t, appUrl(req)).find((x) => x.id === Number(mm[1]));
     if (!g) return redirect(res, '/texts');
     db.prepare('INSERT INTO nurse_texts (nurse_id, day, body) VALUES (?, ?, ?)').run(g.id, t, g.text);
     for (const i of g.items) logEvent(i.id, `Office texted ${g.name} about: ${i.need.join(', ')}`);
