@@ -240,7 +240,7 @@ function redirect(res, to, headers = {}) {
 }
 
 // ---------- data helpers ----------
-const BOOKING_SELECT = `SELECT b.*, n.name AS nurse_name, (n.password_hash IS NOT NULL) AS nurse_on_app FROM bookings b LEFT JOIN nurses n ON n.id = b.nurse_id`;
+const BOOKING_SELECT = `SELECT b.*, n.name AS nurse_name, (n.password_hash IS NOT NULL) AS nurse_on_app, (SELECT COUNT(DISTINCT d.kind) FROM documents d WHERE d.booking_id = b.id AND d.kind IN ('summary', 'audio')) AS report_files FROM bookings b LEFT JOIN nurses n ON n.id = b.nurse_id`;
 const NOTE_SELECT = `SELECT x.*, b.client_name, b.dme_date, n.name AS nurse_name FROM exam_notes x JOIN bookings b ON b.id = x.booking_id LEFT JOIN nurses n ON n.id = x.nurse_id`;
 
 function cleanBooking(f) {
