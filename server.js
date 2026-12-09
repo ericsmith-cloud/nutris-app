@@ -811,7 +811,7 @@ async function handle(req, res) {
     const field = String(j.field || '');
     if (![...TEXT, 'dme_date', 'date_received', 'dme_time', 'nurse'].includes(field)) return json({ error: 'That cell cannot be edited here' }, 400);
     if ('color' in j) {
-      const color = ['magenta', 'cyan', 'red', 'blue', 'green', 'orange'].includes(j.color) ? j.color : '';
+      const color = ['yellow', 'magenta', 'cyan', 'red', 'blue', 'green', 'orange'].includes(j.color) ? j.color : '';
       let colors = {}; try { colors = JSON.parse(b.cell_colors || '{}'); } catch (e) { colors = {}; }
       if (color) colors[field] = color; else delete colors[field];
       db.prepare('UPDATE bookings SET cell_colors = ? WHERE id = ?').run(JSON.stringify(colors), id);
