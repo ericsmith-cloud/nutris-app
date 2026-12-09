@@ -916,6 +916,29 @@ async function handle(req, res) {
     return json({ ok: true, shown: shown || '', reload, cleared });
   }
   // ---------- booking page: team notes, billing, invoice, files ----------
+  // One-click cancel / restore / delete from the booking's toolbar.
+  if ((mm = p.match(/^\/bookings\/(\d+)\/(cancel|restore|delete)$/)) && m === 'POST') {
+    const id = Number(mm[1]), action = mm[2];
+    const b = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+    if (!b) return send(res, 404, V.notFound());
+    if (action !== 'delete') {
+      // Cancelling keeps everything on record; nothing is emailed or texted.
+      const to = action === 'cancel' ? 1 : 0;
+      if (!!b.cancelled !== !!to) { db.prepare('UPDATE bookings SET cancelled = ? WHERE id = ?').run(to, id); logEvent(id, to ? 'Booking cancelled' : 'Booking restored (no longer cancelled)'); }
+      return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(to ? 'Booking cancelled. It stays on record and can be restored from the toolbar.' : 'Booking restored.')}`);
+    }
+    // Permanent delete: only for a booking that is already cancelled (two deliberate steps). Removes its files and history too.
+    if (!b.cancelled) return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Cancel the booking first. Only cancelled bookings can be deleted forever.')}`);
+    const stored = [...db.prepare('SELECT stored FROM documents WHERE booking_id = ?').all(id), ...db.prepare('SELECT stored FROM deleted_documents WHERE booking_id = ?').all(id)].map((d) => d.stored);
+    db.exec('BEGIN');
+    try {
+      for (const t of ['documents', 'deleted_documents', 'exam_notes', 'booking_activity', 'invoice_items', 'auto_log', 'outbox']) db.prepare(`DELETE FROM ${t} WHERE booking_id = ?`).run(id);
+      db.prepare('DELETE FROM bookings WHERE id = ?').run(id);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    for (const f of stored) { try { fs.unlinkSync(path.join(db.DOCS_DIR, path.basename(f))); } catch (e) { /* already gone */ } }
+    return redirect(res, `/bookings?msg=${encodeURIComponent(`${b.client_name}'s booking for ${prettyDate(b.dme_date)} was deleted.`)}`);
+  }
   if ((mm = p.match(/^\/bookings\/(\d+)\/(activity|billing|invoice|invoice-email|paid|files\.zip)$/))) {
     const id = Number(mm[1]);
     const b = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(id);
