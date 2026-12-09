@@ -1140,6 +1140,14 @@ async function handle(req, res) {
     const shown = nq ? new Set(nq === 'none' ? [] : nq.split(',').map(Number).filter((x) => !Number.isNaN(x))) : null;
     return send(res, 200, require('./lib/dispatch').dispatchPage({ view, date, rows, nurses, jobs, shown }));
   }
+  // Shows a sample of one automatic email (made-up people) exactly as the recipient sees it.
+  if (p === '/automations/preview' && m === 'GET') {
+    const pv = auto.preview(String(url.searchParams.get('rule') || ''), appUrl(req));
+    if (!pv) return redirect(res, '/automations');
+    const who = { firm: 'the law firm', nurse: 'the nurse', client: 'the client' }[pv.who];
+    const bar = `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;background:#16212B;color:#fff;padding:12px 18px;font-size:14px;">Sample of the email to <strong>${who}</strong> (made-up people) · Subject: <strong>${pv.subject.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</strong><div style="color:#9FD9F3;font-size:12px;margin-top:4px;">Text version: ${pv.text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</div></div>`;
+    return send(res, 200, pv.html.replace('<body style="margin:0;padding:0;background:#EEF2F5;">', '<body style="margin:0;padding:0;background:#EEF2F5;">' + bar));
+  }
   if (p === '/automations/test-text' && m === 'POST') {
     const f = await readBody(req);
     const to = mailer.e164(f.phone);
