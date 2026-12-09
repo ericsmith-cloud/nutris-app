@@ -106,6 +106,26 @@ function makeLoginFromBooking(bookingId, base) {
   return `Nutris account created for ${name}. ${mailer.enabled() ? `Their login was emailed to ${email}.` : 'The login email is saved and sends once email is set up.'}`;
 }
 
+// Video library: plays an uploaded video, with byte ranges so the player can skip around.
+function streamVideo(req, res, x) {
+  const file = x && x.stored && path.join(db.DOCS_DIR, path.basename(x.stored));
+  if (!file || !fs.existsSync(file)) return send(res, 404, V.notFound());
+  const TYPES = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+  const size = fs.statSync(file).size;
+  const head = { 'Content-Type': TYPES[fileExt(x.stored)] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=3600', 'Accept-Ranges': 'bytes' };
+  const rg = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  if (rg && (rg[1] || rg[2])) {
+    const start = rg[1] ? Number(rg[1]) : Math.max(0, size - Number(rg[2]));
+    const end = rg[1] && rg[2] ? Math.min(Number(rg[2]), size - 1) : size - 1;
+    if (start >= size || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+    res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+    return fs.createReadStream(file, { start, end }).pipe(res);
+  }
+  res.writeHead(200, { ...head, 'Content-Length': size });
+  return fs.createReadStream(file).pipe(res);
+}
+const videosFor = (who) => db.prepare("SELECT * FROM videos WHERE audience IN ('both', ?) ORDER BY created_at DESC, id DESC").all(who);
+
 function formBooking(f, files, { lawFirm, firmId, firmUserId = null }) {
   const b = cleanBooking({ ...f, demand_status: f.demand_status, response_status: f.response_status });
   if (lawFirm) b.law_firm = lawFirm;
@@ -527,6 +547,9 @@ async function handle(req, res) {
       const past = db.prepare(`${BOOKING_SELECT} WHERE ${scope[0]} AND b.dme_date < ? ORDER BY b.dme_date DESC, b.dme_time DESC LIMIT 500`).all(...scope[1], td);
       return send(res, 200, FV.firmHome(user, firm, up, past, fmsg));
     }
+    if (p.startsWith('/firm/videos') && user.status !== 'active') return redirect(res, '/firm');
+    if (p === '/firm/videos' && m === 'GET') return send(res, 200, FV.firmVideosPage(user, videosFor('firm')));
+    if ((mm = p.match(/^\/firm\/videos\/file\/(\d+)$/)) && m === 'GET') return streamVideo(req, res, db.prepare("SELECT * FROM videos WHERE id = ? AND audience IN ('both', 'firm')").get(Number(mm[1])));
     if (p === '/firm/book' && m === 'GET') return send(res, 200, FV.firmBookPage(user, firm));
     if (p === '/firm/book' && m === 'POST') {
       let parsed;
@@ -597,6 +620,8 @@ async function handle(req, res) {
       const rows = db.prepare(`${BOOKING_SELECT} WHERE b.nurse_id = ? AND b.dme_date < ? ORDER BY b.dme_date DESC, b.dme_time DESC LIMIT 1000`).all(nurse.id, td);
       return send(res, 200, NV.historyPage(nurse, rows));
     }
+    if (p === '/nurse/videos' && m === 'GET') return send(res, 200, NV.videosPage(nurse, videosFor('nurse')));
+    if ((mm = p.match(/^\/nurse\/videos\/file\/(\d+)$/)) && m === 'GET') return streamVideo(req, res, db.prepare("SELECT * FROM videos WHERE id = ? AND audience IN ('both', 'nurse')").get(Number(mm[1])));
     if (p === '/nurse/notes' && m === 'GET') {
       const rows = db.prepare(`SELECT x.*, b.client_name, b.dme_date FROM exam_notes x JOIN bookings b ON b.id = x.booking_id
         WHERE b.nurse_id = ? ORDER BY x.created_at DESC LIMIT 300`).all(nurse.id);
@@ -1201,6 +1226,40 @@ async function handle(req, res) {
     const away = view === 'day' ? db.prepare('SELECT o.*, n.name FROM time_off o JOIN nurses n ON n.id = o.nurse_id WHERE o.start_date <= ? AND o.end_date >= ? ORDER BY n.name').all(date, date) : [];
     return send(res, 200, require('./lib/dispatch').dispatchPage({ view, date, rows, nurses, jobs, shown, away }));
   }
+  // ---------- video library (office) ----------
+  if (p === '/videos' && m === 'GET') return send(res, 200, V.videosPage(db.prepare('SELECT * FROM videos ORDER BY created_at DESC, id DESC').all(), msg));
+  if (p === '/videos' && m === 'POST') {
+    const list = () => db.prepare('SELECT * FROM videos ORDER BY created_at DESC, id DESC').all();
+    let parsed;
+    try { parsed = parseMultipart(await readRaw(req, STAFF_FILE_MAX + MB), req.headers['content-type']); }
+    catch (e) { return send(res, 400, V.videosPage(list(), '', { error: 'That file is too large. The limit is 150 MB. For longer videos, upload to YouTube, Vimeo or Loom and paste the link.' })); }
+    const f = parsed.fields, file = parsed.files.file;
+    const v = { title: String(f.title || '').trim().slice(0, 140), url: String(f.url || '').trim().slice(0, 500), note: String(f.note || '').trim().slice(0, 400), audience: ['both', 'nurse', 'firm', 'office'].includes(f.audience) ? f.audience : 'both' };
+    const bad = (t) => send(res, 400, V.videosPage(list(), '', { ...v, error: t }));
+    if (!v.title) return bad('Give the video a title.');
+    const hasFile = file && file.data.length;
+    if (!hasFile && !v.url) return bad('Paste a link or drop in a video file.');
+    if (v.url && !/^https:\/\/[^\s<>"']+$/.test(v.url)) return bad('The link must start with https://');
+    if (hasFile) {
+      const ext = fileExt(file.filename);
+      if (!['mp4', 'mov', 'm4v', 'webm'].includes(ext)) return bad('That file type is not supported. Use an MP4 or MOV video.');
+      const stored = `video-${crypto.randomBytes(12).toString('hex')}.${ext}`;
+      fs.writeFileSync(path.join(db.DOCS_DIR, stored), file.data);
+      db.prepare('INSERT INTO videos (title, note, url, stored, filename, size, audience) VALUES (?, ?, NULL, ?, ?, ?, ?)').run(v.title, v.note || null, stored, path.basename(file.filename).replace(/[^\w.\- ()]/g, '_').slice(-120), file.data.length, v.audience);
+    } else {
+      db.prepare('INSERT INTO videos (title, note, url, audience) VALUES (?, ?, ?, ?)').run(v.title, v.note || null, v.url, v.audience);
+    }
+    return redirect(res, `/videos?msg=${encodeURIComponent(`"${v.title}" added to the library.`)}`);
+  }
+  if ((mm = p.match(/^\/videos\/(\d+)\/delete$/)) && m === 'POST') {
+    const x = db.prepare('SELECT * FROM videos WHERE id = ?').get(Number(mm[1]));
+    if (x) {
+      db.prepare('DELETE FROM videos WHERE id = ?').run(x.id);
+      if (x.stored) { try { fs.unlinkSync(path.join(db.DOCS_DIR, path.basename(x.stored))); } catch (e) { /* already gone */ } }
+    }
+    return redirect(res, `/videos?msg=${encodeURIComponent(x ? `"${x.title}" removed.` : 'Video not found.')}`);
+  }
+  if ((mm = p.match(/^\/videos\/file\/(\d+)$/)) && m === 'GET') return streamVideo(req, res, db.prepare('SELECT * FROM videos WHERE id = ?').get(Number(mm[1])));
   // Shows a sample of one automatic email (made-up people) exactly as the recipient sees it.
   if (p === '/automations/preview' && m === 'GET') {
     const pv = auto.preview(String(url.searchParams.get('rule') || ''), appUrl(req));
