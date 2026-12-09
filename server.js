@@ -10,6 +10,7 @@ const NV = require('./lib/nurseviews');
 const FV = require('./lib/firmviews');
 const mailer = require('./lib/mailer');
 const live = require('./lib/live');
+const backup = require('./lib/backup');
 const auto = require('./lib/auto');
 const { STATES, DOC_STATUSES, MISSING, prettyTime, prettyDate, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
 const { readRaw, parseMultipart } = require('./lib/multipart');
@@ -1292,6 +1293,28 @@ async function handle(req, res) {
     const away = view === 'day' ? db.prepare('SELECT o.*, n.name FROM time_off o JOIN nurses n ON n.id = o.nurse_id WHERE o.start_date <= ? AND o.end_date >= ? ORDER BY n.name').all(date, date) : [];
     return send(res, 200, require('./lib/dispatch').dispatchPage({ view, date, rows, nurses, jobs, shown, away }));
   }
+  // ---------- backups (office) ----------
+  if (p === '/backup' && m === 'GET') {
+    const d = db.prepare('SELECT COUNT(*) c, COALESCE(SUM(size), 0) b FROM documents').get();
+    const v = db.prepare('SELECT COUNT(*) c, COALESCE(SUM(size), 0) b FROM videos WHERE stored IS NOT NULL').get();
+    return send(res, 200, V.backupPage(backup.list(), msg, { docCount: d.c + v.c, docBytes: d.b + v.b }));
+  }
+  if (p === '/backup/now' && m === 'POST') { backup.make(); return redirect(res, `/backup?msg=${encodeURIComponent('A fresh copy was saved.')}`); }
+  if ((p === '/backup/db' || (mm = p.match(/^\/backup\/file\/(nutris-\d{4}-\d{2}-\d{2}\.db)$/))) && m === 'GET') {
+    const file = p === '/backup/db' ? backup.make() : path.join(backup.DIR, mm[1]);
+    if (!fs.existsSync(file)) return send(res, 404, V.notFound());
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': fs.statSync(file).size, 'Content-Disposition': `attachment; filename="${path.basename(file)}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    return fs.createReadStream(file).pipe(res);
+  }
+  if (p === '/backup/all.zip' && m === 'GET') {
+    const dbFile = backup.make();
+    const entries = [{ name: path.basename(dbFile), path: dbFile },
+      ...db.prepare('SELECT stored FROM documents').all().map((d) => ({ name: `files_${d.stored}`, path: path.join(db.DOCS_DIR, path.basename(d.stored)) })),
+      ...db.prepare('SELECT stored FROM deleted_documents').all().map((d) => ({ name: `files_${d.stored}`, path: path.join(db.DOCS_DIR, path.basename(d.stored)) })),
+      ...db.prepare('SELECT stored FROM videos WHERE stored IS NOT NULL').all().map((d) => ({ name: `files_${d.stored}`, path: path.join(db.DOCS_DIR, path.basename(d.stored)) }))];
+    res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="nutris-backup-${today()}.zip"`, 'Cache-Control': 'no-store' });
+    return require('./lib/zip').streamZip(res, entries);
+  }
   // ---------- video library (office) ----------
   if (p === '/videos' && m === 'GET') return send(res, 200, V.videosPage(db.prepare('SELECT * FROM videos ORDER BY created_at DESC, id DESC').all(), msg));
   if (p === '/videos' && m === 'POST') {
@@ -1573,6 +1596,7 @@ async function handle(req, res) {
   return send(res, 404, V.notFound());
 }
 
+backup.start();
 auto.start(process.env.APP_URL || 'https://nutris-app.onrender.com');
 // After any change is saved (by the office, a nurse, a law firm or the public booking form), tell every open office page.
 const LIVE_SKIP = /^\/(login|logout|live|help\/ask|twilio\/inbound|nurse\/login|nurse\/password|firm\/login|firm\/password|automations\/test-text)$/;

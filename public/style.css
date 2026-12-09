@@ -1096,3 +1096,5 @@ html.pgdark .jsave { background: linear-gradient(transparent, #111C25 35%); }
 
 .jtoolgap { flex: 1; } .jtool.danger { color: #B3261E; } .jtool.danger svg { stroke: #D93025; } .jtool.danger:hover { background: #FCE8E6; }
 html.pgdark .jtool.danger { color: #FFA198; } html.pgdark .jtool.danger svg { stroke: #FF8A80; } html.pgdark .jtool.danger:hover { background: #4A1F1C; }
+
+.bklist { margin: 0 0 14px; padding-left: 20px; } .bklist li { margin: 6px 0; } form.inline { display:inline; margin: 0; }
