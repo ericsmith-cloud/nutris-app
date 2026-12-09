@@ -1059,3 +1059,5 @@ html.pgdark .hsheet .hempty, html.pgdark main .hsheet .hempty { color: #9DB0BF; 
 .hsheet tbody tr.off td:not(.hrow) { background: #FFA726; } .hsheet tbody tr.off.alt td:not(.hrow) { background: #FFCF8A; }
 .hsheet tbody tr td[contenteditable]:focus:not(.hrow), .hsheet tbody tr.alt td[contenteditable]:focus:not(.hrow), .hsheet tbody tr.r-miss td[contenteditable].blank:focus:not(.hrow), .hsheet tbody tr.r-miss.alt td[contenteditable].blank:focus:not(.hrow) { background: #fff; }
 .hkey .k-y { background: #FFE94D; } .hkey .k-g { background: #86DE7F; } .hkey .k-p { background: #C9A9F2; } .hkey .k-b { background: #7DBDF5; }
+
+.hsheet td.hl-purple, .hsw.hl-purple { background: #9B5DE5 !important; } .hsheet td.hl-purple, .hsheet td.hl-purple a { color: #fff !important; }
