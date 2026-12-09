@@ -1585,7 +1585,8 @@ http.createServer((req, res) => {
       live.emit({ t: 'change', b: mb ? Number(mb[1]) : null });
     });
   }
-  handle(req, res).catch((err) => {
+  let viewerTz = ''; try { viewerTz = decodeURIComponent(parseCookies(req).tz || ''); } catch (e) { viewerTz = ''; }
+  require('./lib/util').withTZ(viewerTz, () => handle(req, res)).catch((err) => {
     console.error(err);
     if (!res.headersSent) send(res, 500, V.layout('Error', '<section class="card"><h1>Something went wrong</h1><p><a href="/">Back to Today</a></p></section>'));
   });
