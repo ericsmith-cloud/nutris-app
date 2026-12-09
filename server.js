@@ -1056,6 +1056,12 @@ async function handle(req, res) {
         invoice_approved=:invoice_approved, report_received=:report_received, invoice_number=:invoice_number, client_email=:client_email, nurse_notes=:nurse_notes,
         folder_sent=:folder_sent, marked_complete=:marked_complete, nurse_paid=:nurse_paid, requested_phone=:requested_phone, client_sms_ok=:client_sms_ok, exam_type=:exam_type, attorney_name=:attorney_name WHERE id=:id`).run({ ...c, id });
       if (before) logChanges(id, before, c);
+      // Highlights on the sheet flag cells that need fixing: clear the flag on any field this save changed.
+      if (before && before.cell_colors) {
+        let colors = {}; try { colors = JSON.parse(before.cell_colors || '{}'); } catch (e) { colors = {}; }
+        const fixed = Object.keys(colors).filter((k) => k in c && String(before[k] ?? '') !== String(c[k] ?? ''));
+        if (fixed.length) { fixed.forEach((k) => delete colors[k]); db.prepare('UPDATE bookings SET cell_colors = ? WHERE id = ?').run(JSON.stringify(colors), id); }
+      }
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(`Saved.${rawEdit.make_login ? ' ' + makeLoginFromBooking(id, appUrl(req)) : ''}`)}`);
     }
   }

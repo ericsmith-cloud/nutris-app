@@ -969,7 +969,7 @@ html.pgdark .lrow:nth-of-type(odd) { background: #0F1921; } html.pgdark .lrow:nt
 .snow { position: fixed; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
 .snow i { position: absolute; top: -30px; font-style: normal; color: #fff; text-shadow: 0 0 3px #5AAEDC, 0 0 1px #2E86B8; opacity: .85; animation: snowfall linear infinite; }
 @keyframes snowfall { 0% { transform: translate3d(0, -5vh, 0) rotate(0deg); } 50% { transform: translate3d(24px, 50vh, 0) rotate(160deg); } 100% { transform: translate3d(-12px, 108vh, 0) rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .snow { display: none; } } @media print { .snow, .santahat { display: none; } }
+@media print { .snow, .santahat { display: none; } }
 
 .hsheet tbody tr.cx td.blank:not(.hrow), .hsheet tbody tr.cx td.hnurse.need:not(.hrow) { background: #241651; } .hsheet tbody tr.cx:nth-child(even) td.blank:not(.hrow), .hsheet tbody tr.cx:nth-child(even) td.hnurse.need:not(.hrow) { background: #3B2B78; }
 .hsheet tbody tr.off td:not(.hrow) { background: #FFB84D; } .hsheet tbody tr.off:nth-child(even) td:not(.hrow) { background: #FFC978; }
@@ -1039,3 +1039,10 @@ html.pgdark .btn:not(.ghost):not(.ubtn) { background: #00AFEF; color: #04222F; }
 html.pgdark .hw-open { background: #00AFEF; color: #04222F; } html.pgdark .hw-open span { background: #04222F; color: #fff; }
 html.pgdark .jobhead { background: linear-gradient(120deg, #0B1720, #12324A); } html.pgdark .jobhead h1, html.pgdark main .jobhead h1 { color: #fff; } html.pgdark .jobchips .btn.ghost { background: rgba(255,255,255,.1); color: #fff; border-color: rgba(255,255,255,.3); }
 html.pgdark .jobpopbox { background: #0A1218; } html.pgdark .jobpopx { color: #E6EDF3; }
+
+/* Dark mode: the sheet keeps its own text colors (black on the status colors, white on cancelled rows). */
+html.pgdark .hsheet td:not(.hrow), html.pgdark main .hsheet td:not(.hrow) { color: #000; } html.pgdark .hsheet td:not(.hrow) a { color: #000; }
+html.pgdark .hsheet tr.cx td:not(.hrow), html.pgdark main .hsheet tr.cx td:not(.hrow), html.pgdark .hsheet tr.cx td:not(.hrow) a { color: #fff; }
+html.pgdark .hsheet tr.cx td[class*="hl-"], html.pgdark main .hsheet tr.cx td[class*="hl-"], html.pgdark .hsheet tr.cx td[class*="hl-"] a { color: #000; }
+html.pgdark .hsheet th:not(.hrow), html.pgdark main .hsheet th:not(.hrow) { color: #fff; background: #000; } html.pgdark .hsheet td[contenteditable]:focus { color: #000; }
+html.pgdark .hsheet .hempty, html.pgdark main .hsheet .hempty { color: #9DB0BF; }
