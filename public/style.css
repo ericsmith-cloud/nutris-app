@@ -902,13 +902,15 @@ body.dragging::after { content: 'Drop to upload'; position: fixed; inset: 10px; 
 .hsheet tbody tr td[contenteditable]:focus:not(.hrow), .hsheet tbody tr:nth-child(even) td[contenteditable]:focus:not(.hrow), .hsheet tbody tr.r-miss td[contenteditable].blank:focus:not(.hrow) { background: #fff; }
 .hkey { display:inline-flex; gap: 10px; align-items:center; margin-right: 10px; font-weight: 600; color: var(--text); } .hkey i { display:inline-block; width: 14px; height: 14px; border: 1px solid #000; margin-right: -4px; vertical-align: middle; } .hkey .k-y { background: #FFF27A; } .hkey .k-g { background: #6FD667; } .hkey .k-p { background: #D6CBEF; } .hkey .k-b { background: #B4D2F1; }
 
-/* Calendar: a darker soft tint behind the days instead of bright white, so the job boxes stand out and it is easier on the eyes. Job colors are unchanged. */
-.calcard { background: #F4F6F9; }
-.cdow { background: #D5DDE5; } .cday { background: #E2E8EE; } .cday.wkend { background: #DAE1E8; } .cday.other { background: #D0D8E0; } .cday.today { background: #DCEADF; }
-.wcol { background: #E2E8EE; } .wcol.wkend { background: #DAE1E8; } .wcol.today { background: #DCEADF; }
-.calcard .dgrid .dhead, .calcard .dgrid.one .dhead { background: #D5DDE5; } .calcard .dallday { background: #DBE2E9; } .calcard .dbody { background: #E2E8EE; } .calcard .dcol.today { background-color: #DCEADF; }
-.calcard .dcol { background-image: linear-gradient(to bottom, #C9D2DB 1px, transparent 1px); } .calgrid, .cdow, .cday, .wgrid, .wcol, .whead, .calcard .dgrid, .calcard .dcol { border-color: #C9D2DB; }
-.calcard .drow { background: #F4F6F9; } .calcard .dsum div { background: #E2E8EE; } .calcard .calview { background: #E2E8EE; }
+/* Light look: baby blue, in the Nutris logo family, across the app and behind the calendar days. Job colors are unchanged. */
+body:not(.lp):not(.legal) { background: #DCECF8; } .jobpopbox { background: #DCECF8; }
+.calcard { background: #F2F8FD; }
+.cdow { background: #C5E0F4; } .cday { background: #DDEEFA; } .cday.wkend { background: #D2E7F7; } .cday.other { background: #C7DFF2; } .cday.today { background: #C2E3F8; }
+.wcol { background: #DDEEFA; } .wcol.wkend { background: #D2E7F7; } .wcol.today { background: #C2E3F8; }
+.calcard .dgrid .dhead, .calcard .dgrid.one .dhead { background: #C5E0F4; } .calcard .dallday { background: #D2E7F7; } .calcard .dbody { background: #DDEEFA; } .calcard .dcol.today { background-color: #CDE7F8; }
+.calcard .dday.today { color: #005F85; background: #B9DCF4; }
+.calcard .dcol { background-image: linear-gradient(to bottom, #B3D2E9 1px, transparent 1px); } .calgrid, .cdow, .cday, .wgrid, .wcol, .whead, .calcard .dgrid, .calcard .dcol { border-color: #B3D2E9; }
+.calcard .drow { background: #F2F8FD; } .calcard .dsum div { background: #DDEEFA; } .calcard .calview { background: #DDEEFA; }
 .calcard .dx, .wev, .cev { box-shadow: 0 1px 2px rgba(11,23,32,.14); }
 .nsearchbar { display:flex; align-items:center; gap: 12px; margin: 0 0 14px; } .nsearch { flex: 1; max-width: 520px; font: inherit; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 .noemail { color: var(--warn); font-style: normal; } .candsearch { width: 100%; max-width: 460px; font: inherit; padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; margin: 4px 0 10px; }
@@ -929,3 +931,21 @@ body.dragging::after { content: 'Drop to upload'; position: fixed; inset: 10px; 
 .calcard.dark .dsum div { background: #18252F; } .calcard.dark .dsum b { color: #F2F6F9; } .calcard.dark .dsum .bad { background: #4A1F1C; } .calcard.dark .dsum .bad b { color: #FFB4AB; } .calcard.dark .dsum .warn { background: #4A3410; } .calcard.dark .dsum .warn b { color: #FFD08A; }
 .calcard.dark .drow { background: #111C25; color: var(--text); } .calcard.dark .drow:hover { background: #1D3644; }
 .calcard.dark .dx, .calcard.dark .wev, .calcard.dark .cev { box-shadow: 0 1px 3px rgba(0,0,0,.5); } .calcard.dark .calgo label { color: var(--muted); }
+
+/* Dark mode for the rest of the Today page (same Dark / Light button). The sheet keeps its own colors. */
+html.pgdark body, html.pgdark body:not(.lp):not(.legal) { background: #0A1218; }
+html.pgdark main { --line: #2A3A48; --text: #E6EDF3; --muted: #9DB0BF; --bg: #1B2935; --navy: #F2F6F9; --bluebg: #1D3644; --teal: #5CC8F2; --okbg: #163A27; --ok: #86E3A6; --warnbg: #46330F; --warn: #FFCB7A; --badbg: #4A1F1C; --bad: #FFA198; --infobg: #1C2F52; --info: #A6C4FF; --newc: #8FD8F7; color: var(--text); }
+html.pgdark main h1 { color: #F2F6F9; } html.pgdark main .card p a, html.pgdark .lmore summary, html.pgdark .dlistwrap > summary { color: var(--teal); }
+html.pgdark main .card { background: #0F1921; border-color: #22313D; box-shadow: none; color: var(--text); }
+html.pgdark main .btn.ghost, html.pgdark main select, html.pgdark main input[type=date], html.pgdark main input[type=search], html.pgdark main input[type=text] { background: #18252F; color: #E6EDF3; border-color: #34475A; color-scheme: dark; }
+html.pgdark .urow { background: #1C1416; border-color: #5A2B28; } html.pgdark .uwho { color: var(--text); } html.pgdark .uwhen:not(.today) { background: #8E3B35; color: #fff; }
+html.pgdark .ubox.no { background: #4A1F1C; border-color: #E0574D; } html.pgdark .ubox.na { background: #1B2935; } html.pgdark .ubox.na .ustate, html.pgdark .ubox.na .ulabel { color: #8395A4; } html.pgdark .ubox.na .uicon { background: #4B5C6B; }
+html.pgdark .umore summary { color: #FF9B91; } html.pgdark .chip.muted { background: #22313D; color: #A9B8C5; } html.pgdark .chip.new { background: #1D3644; } html.pgdark .chip.lang, html.pgdark .uwho .lang { background: #46330F; color: #FFCB7A !important; }
+html.pgdark .chip.important { background: #C9A227; color: #201700; } html.pgdark .chip.soon { background: #1F5A35; color: #C9F2D6; }
+html.pgdark .lrow { color: var(--text); } html.pgdark .nrow:hover { background: #18252F; } html.pgdark .nrow.unread { background: #2E2810; }
+html.pgdark .hourly .hhead h2, html.pgdark .hourly p { color: var(--text); } html.pgdark .hgo label, html.pgdark .hkey { color: var(--text); } html.pgdark .hscroll { border-color: #000; }
+html.pgdark .foot { color: #8395A4; } html.pgdark .foot a { color: #9DB0BF; } html.pgdark .livebar { background: #F2F6F9; color: #0B1720; }
+
+html.pgdark .calcard.dark .dday.today, .calcard.dark .dday.today { color: #8FD8F7; background: #17303C; } html.pgdark .jobpopbox { background: #0A1218; }
+
+.calcard .dday.today, .calcard .dday.today * { color: #005F85; } .calcard.dark .dday.today, .calcard.dark .dday.today * { color: #8FD8F7; }
