@@ -1077,3 +1077,8 @@ html.pgdark .aswitch input:checked + .aslider { background: #00AFEF; }
 html.pgdark .hw { --navy: #0B1720; --teal: #0086B8; --text: #16212B; --muted: #667480; --line: #E3E8ED; --bg: #F5F7F9; --bluebg: #E5F6FD; color: #16212B; color-scheme: light; }
 html.pgdark .hw input, html.pgdark .hw textarea { background: #fff; color: #16212B; border-color: #E3E8ED; } html.pgdark .hw-open { background: #00AFEF; color: #04222F; }
 html.pgdark .jsave { background: linear-gradient(transparent, #111C25 35%); }
+
+/* Public home page: the "Choose File / no file selected" boxes were pale text on white. */
+.lp-form .lp-file input[type=file], .lp-form input[type=file] { color: #16212B; background: #fff; font-size: 14px; }
+.lp-form input[type=file]::file-selector-button { font: inherit; font-weight: 600; color: #0B1720; background: #E3EDF5; border: 1px solid #B9C9D6; border-radius: 6px; padding: 5px 12px; margin-right: 10px; cursor: pointer; }
+.lp-form input[type=file]::file-selector-button:hover { background: #D2E3F0; }
