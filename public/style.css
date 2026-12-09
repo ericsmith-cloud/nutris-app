@@ -869,3 +869,5 @@ body.dragging::after { content: 'Drop to upload'; position: fixed; inset: 10px; 
 .calgo { margin: 0; } .calgo label { display:flex; flex-direction: row; align-items:center; white-space: nowrap; margin: 0; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted, #5b6b7b); } .calgo input[type=date] { font: inherit; font-weight: 500; padding: 5px 8px; border: 1px solid var(--line, #d5dde5); border-radius: 8px; background: #fff; width: auto; }
 
 .arule { display:flex; align-items:flex-start; justify-content:space-between; gap: 12px; } .arule .aswitch { flex: 1; } .arule .btn { flex-shrink: 0; margin-top: 2px; }
+
+.hgo { display:flex; align-items:center; gap: 6px; flex-wrap: wrap; } .hgo form { margin: 0; } .hgo label { display:flex; flex-direction: row; align-items:center; gap: 6px; margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; } .hgo input[type=date] { font: inherit; font-weight: 500; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; width: auto; }

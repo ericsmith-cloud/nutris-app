@@ -666,7 +666,17 @@ async function handle(req, res) {
     if (fNurse) calRows = calRows.filter((b) => b.nurse_name === fNurse);
     if (fState) calRows = calRows.filter((b) => b.state === fState);
     const calAway = db.prepare('SELECT o.*, n.name FROM time_off o JOIN nurses n ON n.id = o.nurse_id WHERE o.start_date <= ? AND o.end_date >= ? ORDER BY n.name').all(calDate, calDate);
-    data.cal = { away: calAway, view, date: calDate, rows: calRows, filters: { nurse: fNurse, state: fState,
+    // The Hourly sheet starts in step with the calendar. Picking a date on the sheet (hd) lets it move on its own.
+    const qh = url.searchParams.get('hd') || '';
+    const hd = /^\d{4}-\d{2}-\d{2}$/.test(qh) ? qh : '';
+    let sheet = null;
+    if (hd) {
+      let hRows = db.prepare(`${BOOKING_SELECT} WHERE b.dme_date = ? ORDER BY b.dme_time`).all(hd);
+      if (fNurse) hRows = hRows.filter((b) => b.nurse_name === fNurse);
+      if (fState) hRows = hRows.filter((b) => b.state === fState);
+      sheet = { date: hd, rows: hRows, away: db.prepare('SELECT o.*, n.name FROM time_off o JOIN nurses n ON n.id = o.nurse_id WHERE o.start_date <= ? AND o.end_date >= ? ORDER BY n.name').all(hd, hd) };
+    }
+    data.cal = { sheet, away: calAway, view, date: calDate, rows: calRows, filters: { hd, nurse: fNurse, state: fState,
       nurses: db.prepare('SELECT DISTINCT name FROM nurses WHERE active = 1 ORDER BY name').all().map((r) => r.name),
       states: db.prepare('SELECT DISTINCT state FROM bookings ORDER BY state').all().map((r) => r.state) } };
     data.accounts = accountsHtml('today');
