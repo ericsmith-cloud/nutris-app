@@ -9,6 +9,7 @@ const V = require('./lib/views');
 const NV = require('./lib/nurseviews');
 const FV = require('./lib/firmviews');
 const mailer = require('./lib/mailer');
+const live = require('./lib/live');
 const auto = require('./lib/auto');
 const { STATES, DOC_STATUSES, MISSING, prettyTime, prettyDate, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
 const { readRaw, parseMultipart } = require('./lib/multipart');
@@ -663,6 +664,7 @@ async function handle(req, res) {
   if (isNurseArea) return redirect(res, '/');
   V.setUnread(db.prepare("SELECT COUNT(*) c FROM exam_notes WHERE author = 'nurse' AND read_at IS NULL").get().c);
 
+  if (p === '/live' && m === 'GET') return live.stream(req, res);
   const msg = url.searchParams.get('msg') || '';
   const t = today();
 
@@ -813,6 +815,7 @@ async function handle(req, res) {
       let colors = {}; try { colors = JSON.parse(b.cell_colors || '{}'); } catch (e) { colors = {}; }
       if (color) colors[field] = color; else delete colors[field];
       db.prepare('UPDATE bookings SET cell_colors = ? WHERE id = ?').run(JSON.stringify(colors), id);
+      res.liveDone = true; live.emit({ t: 'cell', b: id, f: field, color });
       return json({ ok: true });
     }
     if (field === 'nurse') return json({ error: 'Open the booking to change the nurse' }, 400);
@@ -838,6 +841,8 @@ async function handle(req, res) {
     }
     db.prepare(`UPDATE bookings SET ${field} = ? WHERE id = ?`).run(value, id);
     logChanges(id, b, { [field]: value }, ' on the Hourly sheet');
+    // Other open sheets get just this cell; a new exam date moves the row, so that one refreshes the page instead.
+    if (field !== 'dme_date') { res.liveDone = true; live.emit({ t: 'cell', b: id, f: field, v: shown || '' }); }
     return json({ ok: true, shown: shown || '', reload });
   }
   // ---------- booking page: team notes, billing, invoice, files ----------
@@ -1436,7 +1441,17 @@ async function handle(req, res) {
 }
 
 auto.start(process.env.APP_URL || 'https://nutris-app.onrender.com');
+// After any change is saved (by the office, a nurse, a law firm or the public booking form), tell every open office page.
+const LIVE_SKIP = /^\/(login|logout|live|help\/ask|twilio\/inbound|nurse\/login|nurse\/password|firm\/login|firm\/password|automations\/test-text)$/;
 http.createServer((req, res) => {
+  if (req.method === 'POST') {
+    res.on('finish', () => {
+      const path0 = String(req.url || '').split('?')[0];
+      if (res.statusCode >= 400 || res.liveDone || LIVE_SKIP.test(path0)) return;
+      const mb = path0.match(/^\/(?:bookings|nurse\/b|firm\/b)\/(\d+)/);
+      live.emit({ t: 'change', b: mb ? Number(mb[1]) : null });
+    });
+  }
   handle(req, res).catch((err) => {
     console.error(err);
     if (!res.headersSent) send(res, 500, V.layout('Error', '<section class="card"><h1>Something went wrong</h1><p><a href="/">Back to Today</a></p></section>'));

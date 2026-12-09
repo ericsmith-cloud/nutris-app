@@ -883,3 +883,8 @@ body.dragging::after { content: 'Drop to upload'; position: fixed; inset: 10px; 
 .ldrop strong { font-size: 14px; color: var(--navy); } .ldrop:hover, .ldrop.over { border-color: var(--teal); background: var(--bluebg); } .ldrop.has { border-style: solid; border-color: #7CC79A; background: #F1FAF4; }
 .ldfiles { display:flex; flex-direction:column; gap: 2px; margin-top: 4px; } .ldfile { color: var(--ok); font-weight: 600; text-decoration: none; word-break: break-all; } a.ldfile:hover { text-decoration: underline; }
 .ldstat { font-weight: 700; color: var(--teal); min-height: 1.1em; } .ldstat.bad { color: #C5221F; } .loginnote { margin: 0; color: var(--ok); }
+
+.livedot { width: 9px; height: 9px; border-radius: 50%; background: #B9C3CC; display:inline-block; margin: 0 2px; } .livedot.on { background: #1E9E55; box-shadow: 0 0 0 3px rgba(30,158,85,.18); }
+.livebar { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 60; background: var(--navy); color: #fff; border: 0; border-radius: 999px; padding: 11px 20px; font: inherit; font-weight: 700; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+.livebar:hover { background: #16303F; }
+@keyframes livehit { 0% { box-shadow: inset 0 0 0 3px #00AFEF; } 100% { box-shadow: inset 0 0 0 3px rgba(0,175,239,0); } } .hsheet td.livehit { animation: livehit 1.6s ease-out; }
