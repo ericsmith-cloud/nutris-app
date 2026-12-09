@@ -875,3 +875,5 @@ body.dragging::after { content: 'Drop to upload'; position: fixed; inset: 10px; 
 .dx .dxp { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .dx .dxf { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .dgrid.one .dx .dxp { font-size: 15px; line-height: 1.15; } .dgrid.one .dx .dxf { font-size: 13px; } .dx.cx .dxp { text-decoration: line-through; }
 
 .dsheet { margin-top: 16px; }
+
+.dx .dxf { font-weight: 800; } .dx .dxp { font-weight: 600; } .dgrid.one .dx .dxf { font-size: 15px; line-height: 1.15; } .dgrid.one .dx .dxp { font-size: 13px; } .dx.cx .dxf { text-decoration: line-through; }
