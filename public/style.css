@@ -949,3 +949,7 @@ html.pgdark .foot { color: #8395A4; } html.pgdark .foot a { color: #9DB0BF; } ht
 html.pgdark .calcard.dark .dday.today, .calcard.dark .dday.today { color: #8FD8F7; background: #17303C; } html.pgdark .jobpopbox { background: #0A1218; }
 
 .calcard .dday.today, .calcard .dday.today * { color: #005F85; } .calcard.dark .dday.today, .calcard.dark .dday.today * { color: #8FD8F7; }
+
+/* Lists (Needs a nurse, Prep calls, Missing documents, Next 7 days): every other row a different shade. */
+.lrow:nth-of-type(even) { background: #EAF4FB; } .lrow:hover, .lrow:nth-of-type(even):hover { background: #D3E9F8; }
+html.pgdark .lrow:nth-of-type(odd) { background: #0F1921; } html.pgdark .lrow:nth-of-type(even) { background: #1D2D39; } html.pgdark .lrow:hover, html.pgdark .lrow:nth-of-type(even):hover { background: #1D3644; }
