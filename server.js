@@ -79,6 +79,32 @@ function logChanges(id, before, after, where = '') {
   if (parts.length) logEvent(id, `Details changed${where}: ${parts.join('; ')}`);
 }
 
+// Law firm logins are made by the office: a one-time temporary password, emailed from the office address.
+function tempPassword() { const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'; return Array.from(crypto.randomBytes(10), (x) => ABC[x % ABC.length]).join(''); }
+function firmLoginEmail(u, firmName, pw, base) {
+  return mailer.queueEmail({ to: u.email, kind: 'firm-login', subject: 'Your Nutris account login',
+    text: `Hi ${String(u.name).split(' ')[0]},\n\nWe set up a Nutris account for you${firmName ? ` at ${firmName}` : ''}. Use it for your current and future exams:\n\n• Book a nurse in seconds, with no retyping\n• See every exam, its status and your nurse\n• Upload demand and response letters by dragging them in\n• Keep your full history in one place\n\nEmail: ${u.email}\nTemporary password: ${pw}\n\nSign in here:\n${base}/firm/login\n\nRight after you sign in you'll choose your own password. The temporary password works once and expires in 7 days.\n\nPrefer not to use the account? No problem. You can always email or call us and we'll enter everything for you.\n\nThank you,\nNutris Legal Nurse Consultants\n1-833-WE-DO-DME’s · ${V.OFFICE_EMAIL}` });
+}
+// From a booking the office typed in: give the firm's contact a login so they can follow this exam and book future ones.
+// Returns a short sentence for the office about what happened.
+function makeLoginFromBooking(bookingId, base) {
+  const b = db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId);
+  const email = String(b.requested_email || '').trim().toLowerCase();
+  const name = String(b.requested_by || '').trim();
+  if (!EMAIL_RE.test(email) || !name || !b.law_firm) return 'To create their login, fill in the law firm, Requested by and Requester email, then tick the box again.';
+  let firm = b.firm_id ? db.prepare('SELECT * FROM firms WHERE id = ? AND is_general = 0').get(b.firm_id) : null;
+  if (!firm) firm = db.prepare('SELECT * FROM firms WHERE lower(name) = lower(?) AND is_general = 0').get(b.law_firm);
+  if (!firm) firm = db.prepare('SELECT * FROM firms WHERE id = ?').get(db.prepare('INSERT INTO firms (name, contact_name, email, token) VALUES (?, ?, ?, ?)').run(b.law_firm, name, email, db.newToken()).lastInsertRowid);
+  db.prepare('UPDATE bookings SET firm_id = ? WHERE id = ? OR (firm_id IS NULL AND lower(requested_email) = ?)').run(firm.id, bookingId, email);
+  if (db.prepare('SELECT 1 FROM firm_users WHERE email = ?').get(email)) return `${name} already has a Nutris login, so no new one was made. This exam now shows in their account.`;
+  const pw = tempPassword();
+  db.prepare("INSERT INTO firm_users (firm_id, name, email, firm_name, password_hash, status, must_change, temp_expires) VALUES (?, ?, ?, ?, ?, 'active', 1, ?)")
+    .run(firm.id, name, email, firm.name, hashPassword(pw), new Date(Date.now() + 7 * 86400000).toISOString());
+  firmLoginEmail({ name, email }, firm.name, pw, base);
+  logEvent(bookingId, `Nutris account created for ${name} at ${firm.name}; login emailed to ${email}`);
+  return `Nutris account created for ${name}. ${mailer.enabled() ? `Their login was emailed to ${email}.` : 'The login email is saved and sends once email is set up.'}`;
+}
+
 function formBooking(f, files, { lawFirm, firmId, firmUserId = null }) {
   const b = cleanBooking({ ...f, demand_status: f.demand_status, response_status: f.response_status });
   if (lawFirm) b.law_firm = lawFirm;
@@ -697,12 +723,24 @@ async function handle(req, res) {
   }
   if (p === '/bookings/new' && m === 'GET') return send(res, 200, V.newBookingPage());
   if (p === '/bookings' && m === 'POST') {
-    const b = cleanBooking(await readBody(req));
+    let raw, files = {};
+    if (/^multipart\/form-data/i.test(req.headers['content-type'] || '')) {
+      try { const parsed = parseMultipart(await readRaw(req, 2 * STAFF_FILE_MAX + MB), req.headers['content-type']); raw = parsed.fields; files = parsed.files; }
+      catch (e) { return send(res, 400, V.layout('Too large', '<section class="card"><p>Those files are too large. The limit is 150 MB each. <a href="javascript:history.back()">Go back</a></p></section>')); }
+    } else raw = await readBody(req);
+    const b = cleanBooking(raw);
     b.date_received = b.date_received || today();
     if (!b.dme_date || !b.client_name || !b.state) return send(res, 400, V.layout('Missing info', '<section class="card"><p>Date, client name and state are required. <a href="javascript:history.back()">Go back</a></p></section>'));
     const newId = insertBooking(b);
     logEvent(newId, 'Booking added by the office');
-    return redirect(res, `/bookings/${newId}?msg=${encodeURIComponent('Booking saved. Pick a nurse below.')}`);
+    const added = [];
+    for (const k of ['demand', 'response']) {
+      const saved = saveDoc(newId, k, files[`${k}_file`], STAFF_FILE_MAX, 'staff');
+      if (saved) { db.prepare(`UPDATE bookings SET ${k}_status = 'Received' WHERE id = ?`).run(newId); added.push(saved); }
+      else if (files[`${k}_file`] && files[`${k}_file`].data.length) added.push(`(${files[`${k}_file`].filename} was not a supported file type)`);
+    }
+    const loginNote = raw.make_login ? ' ' + makeLoginFromBooking(newId, appUrl(req)) : '';
+    return redirect(res, `/bookings/${newId}?msg=${encodeURIComponent(`Booking saved.${added.length ? ` Letters: ${added.join(', ')}.` : ''}${loginNote} Pick a nurse below.`)}`);
   }
 
   if ((mm = p.match(/^\/bookings\/(\d+)\/note$/)) && m === 'POST') {
@@ -939,7 +977,8 @@ async function handle(req, res) {
       const team = db.prepare('SELECT * FROM booking_activity WHERE booking_id = ? ORDER BY id DESC').all(id);
       const items = db.prepare('SELECT * FROM invoice_items WHERE booking_id = ? ORDER BY sort, id').all(id);
       const trash = db.prepare('SELECT * FROM deleted_documents WHERE booking_id = ? ORDER BY deleted_at DESC').all(id);
-      return send(res, 200, V.bookingPage(b, nurse, candidates(b), msg, docs, notes, outbox, { team, items, trash }));
+      const firmLogin = b.requested_email ? db.prepare('SELECT status FROM firm_users WHERE email = ?').get(String(b.requested_email).trim().toLowerCase()) : null;
+      return send(res, 200, V.bookingPage(b, nurse, candidates(b), msg, docs, notes, outbox, { team, items, trash, firmLogin }));
     }
     if (m === 'POST' && mm[3] === 'assign') {
       const f = await readBody(req);
@@ -969,7 +1008,8 @@ async function handle(req, res) {
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Nurse removed.')}`);
     }
     if (m === 'POST' && !mm[3]) {
-      const c = cleanBooking(await readBody(req));
+      const rawEdit = await readBody(req);
+      const c = cleanBooking(rawEdit);
       if (!c.dme_date || !c.client_name || !c.state) return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Date, client name and state are required.')}`);
       const before = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
       db.prepare(`UPDATE bookings SET zip=:zip, dme_date=:dme_date, dme_time=:dme_time, law_firm=:law_firm, requested_by=:requested_by, requested_email=:requested_email, client_name=:client_name, client_phone=:client_phone,
@@ -978,7 +1018,7 @@ async function handle(req, res) {
         invoice_approved=:invoice_approved, report_received=:report_received, invoice_number=:invoice_number, client_email=:client_email, nurse_notes=:nurse_notes,
         folder_sent=:folder_sent, marked_complete=:marked_complete, nurse_paid=:nurse_paid, requested_phone=:requested_phone, client_sms_ok=:client_sms_ok, exam_type=:exam_type, attorney_name=:attorney_name WHERE id=:id`).run({ ...c, id });
       if (before) logChanges(id, before, c);
-      return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Saved.')}`);
+      return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(`Saved.${rawEdit.make_login ? ' ' + makeLoginFromBooking(id, appUrl(req)) : ''}`)}`);
     }
   }
 
@@ -1113,9 +1153,6 @@ async function handle(req, res) {
     const users = db.prepare("SELECT u.*, f.name AS firm FROM firm_users u LEFT JOIN firms f ON f.id = u.firm_id WHERE u.status != 'declined' ORDER BY u.status = 'pending' DESC, u.created_at DESC").all();
     return V.firmsPage(firms, base, note, accountsHtml() + FV.firmUsersCard(users, firms.filter((x) => !x.is_general && x.active), temp, v));
   };
-  const tempPassword = () => { const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'; return Array.from(crypto.randomBytes(10), (x) => ABC[x % ABC.length]).join(''); };
-  const firmLoginEmail = (u, firmName, pw) => mailer.queueEmail({ to: u.email, kind: 'firm-login', subject: 'Your Nutris account login',
-    text: `Hi ${String(u.name).split(' ')[0]},\n\nHere is your login for your Nutris account${firmName ? ` for ${firmName}` : ''}, where you can book nurses in seconds, track every exam and upload letters.\n\nSign in at: ${appUrl(req)}/firm/login\nEmail: ${u.email}\nTemporary password: ${pw}\n\nRight after you sign in you'll choose your own password. This temporary password works once and expires in 7 days.\n\nQuestions? Call 1-833-WE-DO-DME’s or reply to this email.\n\nNutris Legal Nurse Consultants` });
   if (p === '/firms' && m === 'GET') return send(res, 200, firmsPageHtml(msg));
   // The office makes every law firm login: active right away, with a one-time temporary password.
   if (p === '/firms/users' && m === 'POST') {
@@ -1134,7 +1171,7 @@ async function handle(req, res) {
     const id = db.prepare("INSERT INTO firm_users (firm_id, name, email, firm_name, password_hash, status, must_change, temp_expires) VALUES (?, ?, ?, ?, ?, 'active', 1, ?)")
       .run(firm.id, v.name, v.email, firm.name, hashPassword(pw), new Date(Date.now() + 7 * 86400000).toISOString()).lastInsertRowid;
     db.prepare('UPDATE bookings SET firm_id = ? WHERE firm_id IS NULL AND lower(requested_email) = lower(?)').run(firm.id, v.email);
-    if (f.email_it) firmLoginEmail(v, firm.name, pw);
+    if (f.email_it) firmLoginEmail(v, firm.name, pw, appUrl(req));
     res.setHeader('Cache-Control', 'no-store');
     return send(res, 200, firmsPageHtml('', { name: v.name, email: v.email, pw, emailed: !!f.email_it }));
   }
@@ -1193,7 +1230,7 @@ async function handle(req, res) {
       if (f.do === 'temp') {
         const pw = tempPassword();
         db.prepare("UPDATE firm_users SET password_hash = ?, must_change = 1, temp_expires = ?, session_version = session_version + 1 WHERE id = ?").run(hashPassword(pw), new Date(Date.now() + 7 * 86400000).toISOString(), id);
-        firmLoginEmail(u, db.prepare('SELECT name FROM firms WHERE id = ?').get(u.firm_id)?.name || u.firm_name, pw);
+        firmLoginEmail(u, db.prepare('SELECT name FROM firms WHERE id = ?').get(u.firm_id)?.name || u.firm_name, pw, appUrl(req));
         res.setHeader('Cache-Control', 'no-store');
         return send(res, 200, firmsPageHtml('', { name: u.name, email: u.email, pw, emailed: true }));
       }

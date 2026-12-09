@@ -877,3 +877,9 @@ body.dragging::after { content: 'Drop to upload'; position: fixed; inset: 10px; 
 .dsheet { margin-top: 16px; }
 
 .dx .dxf { font-weight: 800; } .dx .dxp { font-weight: 600; } .dgrid.one .dx .dxf { font-size: 15px; line-height: 1.15; } .dgrid.one .dx .dxp { font-size: 13px; } .dx.cx .dxf { text-decoration: line-through; }
+
+.ldcol { display:flex; flex-direction:column; gap: 8px; min-width: 0; }
+.ldrop { display:flex !important; flex-direction:column; align-items:center; gap: 2px; padding: 14px 10px; border: 2px dashed #9FB4C4; border-radius: 10px; background: #F6F9FB; color: var(--muted); cursor:pointer; text-align:center; font-weight: 400 !important; font-size: 13px; }
+.ldrop strong { font-size: 14px; color: var(--navy); } .ldrop:hover, .ldrop.over { border-color: var(--teal); background: var(--bluebg); } .ldrop.has { border-style: solid; border-color: #7CC79A; background: #F1FAF4; }
+.ldfiles { display:flex; flex-direction:column; gap: 2px; margin-top: 4px; } .ldfile { color: var(--ok); font-weight: 600; text-decoration: none; word-break: break-all; } a.ldfile:hover { text-decoration: underline; }
+.ldstat { font-weight: 700; color: var(--teal); min-height: 1.1em; } .ldstat.bad { color: #C5221F; } .loginnote { margin: 0; color: var(--ok); }
