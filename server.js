@@ -53,7 +53,7 @@ const FIRM_DOC_KINDS = ['demand', 'response', 'other'];
 // Build and save a booking from a firm's form (public link or firm account). Returns { error } or { id, b }.
 // Job Notes: the app records what happens to a booking (nurse assigned, details changed, files removed, paid...).
 function nurseTextGroups(t, base = '') {
-  const rows = db.prepare(`SELECT b.id, b.client_name, b.dme_date, b.dme_time, b.client_called, b.report_received, n.id AS nid, n.name AS nname, n.phone AS nphone,
+  const rows = db.prepare(`SELECT b.id, b.client_name, b.client_phone, b.address, b.city, b.state, b.zip, b.law_firm, b.doctor, b.dme_date, b.dme_time, b.client_called, b.report_received, n.id AS nid, n.name AS nname, n.phone AS nphone,
     (SELECT COUNT(*) FROM documents d WHERE d.booking_id = b.id AND d.kind = 'summary') AS has_summary,
     (SELECT COUNT(*) FROM documents d WHERE d.booking_id = b.id AND d.kind = 'audio') AS has_audio
     FROM bookings b JOIN nurses n ON n.id = b.nurse_id WHERE b.cancelled = 0 AND b.dme_date BETWEEN ? AND ? ORDER BY n.name, b.dme_date, b.dme_time`).all(addDays(t, -30), addDays(t, 3));
@@ -66,32 +66,38 @@ function nurseTextGroups(t, base = '') {
     else if (!b.report_received) { if (!b.has_summary) need.push('nurse summary'); if (!b.has_audio) need.push('exam audio'); }
     if (!need.length) continue;
     if (!by.has(b.nid)) by.set(b.nid, { id: b.nid, name: b.nname, phone: b.nphone, e164: mailer.e164(b.nphone) || '', items: [] });
-    by.get(b.nid).items.push({ id: b.id, client: b.client_name || 'Client', date: b.dme_date, time: b.dme_time, when: before ? 'before' : 'after', need });
+    by.get(b.nid).items.push({ id: b.id, client: b.client_name || 'Client', phone: b.client_phone || '', where: [b.address, b.city, [b.state, b.zip].filter(Boolean).join(' ')].filter(Boolean).join(', '), firm: b.law_firm || '', doctor: b.doctor || '', date: b.dme_date, time: b.dme_time, when: before ? 'before' : 'after', need });
   }
   const groups = [...by.values()];
-  const shortName = (n) => { const w = String(n || 'Client').trim().split(/\s+/); return w.length > 1 ? `${w[0]} ${w[w.length - 1][0].toUpperCase()}.` : w[0]; };
   const day = (ymd) => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-  const whenBefore = (i) => `${i.date === t ? 'TODAY' : i.date === addDays(t, 1) ? `tomorrow (${day(i.date)})` : day(i.date)}${i.time ? ' at ' + prettyTime(i.time) : ''}`;
+  const whenBefore = (i) => `${i.date === t ? 'TODAY' : i.date === addDays(t, 1) ? `Tomorrow (${day(i.date)})` : day(i.date)}${i.time ? ' at ' + prettyTime(i.time) : ''}`;
   const link = base ? `${base}/nurse` : '';
+  // Everything the nurse needs for one exam, one fact per line. Blank facts are left out.
+  const block = (i) => [
+    `Client: ${i.client}${i.phone ? ', ' + i.phone : ''}`,
+    `Exam: ${i.when === 'before' ? whenBefore(i) : day(i.date)}`,
+    i.where && `Address: ${i.where}`,
+    i.doctor && `Doctor: ${i.doctor}`,
+    i.firm && `Law firm: ${i.firm}`,
+    i.when === 'after' && `Still needed: ${i.need.join(' and ')}`,
+  ].filter(Boolean).join('\n');
   for (const g of groups) {
     const first = String(g.name || '').split(' ')[0] || 'there';
     const before = g.items.filter((i) => i.when === 'before');
     const after = g.items.filter((i) => i.when === 'after');
-    for (const i of g.items) i.short = shortName(i.client);
     let body;
     if (g.items.length === 1 && before.length) {
-      const i = before[0];
-      body = `Hi ${first}, it's Nutris. Friendly reminder: please call ${i.short} before the exam ${whenBefore(i)}, then mark the prep call done in the Nutris app.`;
+      body = `Hi ${first}, it's Nutris. Friendly reminder: please call your client before the exam, then mark the prep call done in the Nutris app.\n\n${block(before[0])}`;
     } else if (g.items.length === 1) {
       const i = after[0];
-      body = `Hi ${first}, it's Nutris. Thank you for covering ${i.short}'s exam on ${day(i.date)}. We still need your ${i.need.join(' and ')}. Could you upload ${i.need.length > 1 ? 'them' : 'it'} in the Nutris app today?`;
+      body = `Hi ${first}, it's Nutris. Thank you for covering this exam. We still need your ${i.need.join(' and ')}. Could you upload ${i.need.length > 1 ? 'them' : 'it'} in the Nutris app today?\n\n${block(i)}`;
     } else {
       const parts = [`Hi ${first}, it's Nutris. A few things we still need from you:`];
-      if (before.length) parts.push(`\nPrep calls (please call the client, then mark it done):\n${before.map((i) => `- ${i.short}, exam ${whenBefore(i)}`).join('\n')}`);
-      if (after.length) parts.push(`\nFrom finished exams (please upload today):\n${after.map((i) => `- ${i.short}, ${day(i.date)}: ${i.need.join(' and ')}`).join('\n')}`);
+      if (before.length) parts.push(`\nPREP CALLS (please call the client, then mark it done):\n\n${before.map(block).join('\n\n')}`);
+      if (after.length) parts.push(`\nFINISHED EXAMS (please upload today):\n\n${after.map(block).join('\n\n')}`);
       body = parts.join('\n');
     }
-    g.text = `${body}${link ? `\n\nNutris app: ${link}` : ''}\n\nThank you,\nNutris`;
+    g.text = `${body}${link ? `\n\nNutris app: ${link}` : ''}\n\nThank you,\nNutris\n1-833-933-6363`;
     g.urgent = before.some((i) => i.date <= addDays(t, 1));
     g.textedAt = sent.has(g.id) ? prettyStamp(sent.get(g.id)).split(', ').pop() : '';
   }
