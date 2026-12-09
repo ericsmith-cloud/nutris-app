@@ -128,6 +128,23 @@ function textGroups(t, base = '') {
   return groups;
 }
 
+// The office writes an in-app message to the nurse or the law firm on one exam. People with an account get an email nudge to open it.
+function officeMessage(b, party, body, base) {
+  db.prepare("INSERT INTO exam_notes (booking_id, nurse_id, author, body, party) VALUES (?, ?, 'office', ?, ?)").run(b.id, party === 'nurse' ? b.nurse_id : null, body, party);
+  const nudge = (to, name, link, recipient) => mailer.queueEmail({ to, kind: 'message', bookingId: b.id, recipient, subject: `New message from Nutris about ${prettyDate(b.dme_date)}`,
+    text: `Hello${name ? ' ' + String(name).split(' ')[0] : ''},\n\nYou have a new message from the Nutris office about the exam on ${prettyDate(b.dme_date)}. Open it here to read and reply:\n\n${link}\n\n${recipient === 'nurse' ? 'Thank you,\nNutris' : 'Thank you for choosing Nutris'}` });
+  let told = 0;
+  if (party === 'nurse') {
+    const n = b.nurse_id && db.prepare('SELECT * FROM nurses WHERE id = ?').get(b.nurse_id);
+    if (n && n.password_hash && n.email && nudge(n.email, n.name, `${base}/nurse/b/${b.id}#notes`, 'nurse')) told++;
+  } else {
+    const users = db.prepare("SELECT * FROM firm_users WHERE status = 'active' AND (id = ? OR (firm_id IS NOT NULL AND firm_id = ?))").all(b.firm_user_id || 0, b.firm_id || 0);
+    for (const u of users) if (nudge(u.email, u.name, `${base}/firm/b/${b.id}#messages`, 'firm')) told++;
+  }
+  logEvent(b.id, `Office sent an app message to the ${party === 'nurse' ? 'nurse' : 'law firm'}`);
+  return told;
+}
+
 function logEvent(bookingId, text) {
   try { db.prepare("INSERT INTO booking_activity (booking_id, body, kind) VALUES (?, ?, 'event')").run(bookingId, String(text).slice(0, 1000)); } catch (e) { /* never block the action */ }
 }
@@ -341,7 +358,7 @@ function redirect(res, to, headers = {}) {
 
 // ---------- data helpers ----------
 const BOOKING_SELECT = `SELECT b.*, n.name AS nurse_name, (n.password_hash IS NOT NULL) AS nurse_on_app, (SELECT COUNT(DISTINCT d.kind) FROM documents d WHERE d.booking_id = b.id AND d.kind IN ('summary', 'audio')) AS report_files FROM bookings b LEFT JOIN nurses n ON n.id = b.nurse_id`;
-const NOTE_SELECT = `SELECT x.*, b.client_name, b.dme_date, n.name AS nurse_name FROM exam_notes x JOIN bookings b ON b.id = x.booking_id LEFT JOIN nurses n ON n.id = x.nurse_id`;
+const NOTE_SELECT = `SELECT x.*, b.client_name, b.dme_date, b.law_firm, n.name AS nurse_name FROM exam_notes x JOIN bookings b ON b.id = x.booking_id LEFT JOIN nurses n ON n.id = x.nurse_id`;
 
 function cleanBooking(f) {
   const state = STATES.includes(f.state) ? f.state : null;
@@ -655,6 +672,9 @@ async function handle(req, res) {
     const fmsg = url.searchParams.get('msg') || '';
     const td = today();
     const getBooking = (id) => db.prepare(`${BOOKING_SELECT} WHERE b.id = ? AND ${scope[0]}`).get(id, ...scope[1]);
+    const firmNew = () => FV.setFirmNew(db.prepare(`SELECT x.booking_id, b.client_name, b.dme_date FROM exam_notes x JOIN bookings b ON b.id = x.booking_id
+      WHERE ${scope[0]} AND x.party = 'firm' AND x.author = 'office' AND x.seen_at IS NULL GROUP BY x.booking_id ORDER BY MAX(x.created_at) DESC LIMIT 5`).all(...scope[1]));
+    firmNew();
     if (p === '/firm' && m === 'GET') {
       const up = db.prepare(`${BOOKING_SELECT} WHERE ${scope[0]} AND b.dme_date >= ? ORDER BY b.dme_date, b.dme_time`).all(...scope[1], td);
       const past = db.prepare(`${BOOKING_SELECT} WHERE ${scope[0]} AND b.dme_date < ? ORDER BY b.dme_date DESC, b.dme_time DESC LIMIT 500`).all(...scope[1], td);
@@ -674,12 +694,29 @@ async function handle(req, res) {
       sendRequestEmail(req, r.id, r.b);
       return redirect(res, `/firm/b/${r.id}?msg=${encodeURIComponent('Request received. Nutris will confirm your nurse shortly.')}`);
     }
+    if ((mm = p.match(/^\/firm\/b\/(\d+)\/message$/)) && m === 'POST') {
+      const b = getBooking(Number(mm[1]));
+      if (!b) return redirect(res, '/firm');
+      const f = await readBody(req);
+      const body = String(f.body || '').trim().slice(0, 4000);
+      if (body) {
+        db.prepare("INSERT INTO exam_notes (booking_id, nurse_id, author, body, party) VALUES (?, NULL, 'firm', ?, 'firm')").run(b.id, `${user.name}: ${body}`);
+        logEvent(b.id, `Law firm (${user.name}) sent an app message`);
+        mailer.queueEmail({ to: V.OFFICE_EMAIL, kind: 'message', bookingId: b.id, recipient: 'office', subject: `App message from ${b.law_firm || user.name}: ${b.client_name}`,
+          text: `${user.name}${b.law_firm ? ' at ' + b.law_firm : ''} wrote about ${b.client_name}'s exam on ${prettyDate(b.dme_date)}:\n\n${body}\n\nReply in the app:\n\n${appUrl(req)}/bookings/${b.id}#activity` });
+        live.emit({ t: 'msg', b: b.id, from: b.law_firm || user.name, about: b.client_name || '', at: 'firmmsgs' });
+      }
+      return redirect(res, `/firm/b/${b.id}?msg=${encodeURIComponent(body ? 'Message sent to Nutris.' : 'Type a message first.')}#messages`);
+    }
     if ((mm = p.match(/^\/firm\/b\/(\d+)(\/upload)?$/))) {
       const b = getBooking(Number(mm[1]));
       if (!b) return redirect(res, '/firm');
       if (m === 'GET' && !mm[2]) {
         const docs = db.prepare(`SELECT * FROM documents WHERE booking_id = ? AND kind IN (${FIRM_DOC_KINDS.map(() => '?').join(',')}) ORDER BY created_at`).all(b.id, ...FIRM_DOC_KINDS);
-        return send(res, 200, FV.firmBookingPage(user, b, docs, fmsg));
+        const msgs = db.prepare("SELECT * FROM exam_notes WHERE booking_id = ? AND party = 'firm' ORDER BY created_at").all(b.id);
+        db.prepare("UPDATE exam_notes SET seen_at = datetime('now') WHERE booking_id = ? AND party = 'firm' AND author = 'office' AND seen_at IS NULL").run(b.id);
+        firmNew();
+        return send(res, 200, FV.firmBookingPage(user, b, docs, fmsg, msgs));
       }
       if (m === 'POST' && mm[2]) {
         if (b.cancelled || b.dme_date < td) return redirect(res, `/firm/b/${b.id}`);
@@ -724,6 +761,9 @@ async function handle(req, res) {
       }
     }
     const nmsg = new URL(req.url, 'http://x').searchParams.get('msg') || '';
+    const nurseNew = () => NV.setNew(db.prepare(`SELECT x.booking_id, b.client_name, b.dme_date FROM exam_notes x JOIN bookings b ON b.id = x.booking_id
+      WHERE b.nurse_id = ? AND x.party = 'nurse' AND x.author = 'office' AND x.seen_at IS NULL GROUP BY x.booking_id ORDER BY MAX(x.created_at) DESC LIMIT 5`).all(nurse.id));
+    nurseNew();
     const td = today();
     if (p === '/nurse' && m === 'GET') {
       const rows = db.prepare(`${BOOKING_SELECT} WHERE b.nurse_id = ? AND b.dme_date >= ? ORDER BY b.dme_date, b.dme_time`).all(nurse.id, td);
@@ -737,7 +777,7 @@ async function handle(req, res) {
     if ((mm = p.match(/^\/nurse\/videos\/file\/(\d+)$/)) && m === 'GET') return streamVideo(req, res, db.prepare("SELECT * FROM videos WHERE id = ? AND audience IN ('both', 'nurse')").get(Number(mm[1])));
     if (p === '/nurse/notes' && m === 'GET') {
       const rows = db.prepare(`SELECT x.*, b.client_name, b.dme_date FROM exam_notes x JOIN bookings b ON b.id = x.booking_id
-        WHERE b.nurse_id = ? ORDER BY x.created_at DESC LIMIT 300`).all(nurse.id);
+        WHERE b.nurse_id = ? AND x.party = 'nurse' ORDER BY x.created_at DESC LIMIT 300`).all(nurse.id);
       return send(res, 200, NV.notesPage(nurse, rows, nmsg));
     }
     if ((mm = p.match(/^\/nurse\/b\/(\d+)(\/(called|upload|note))?$/))) {
@@ -746,14 +786,22 @@ async function handle(req, res) {
       if (!b) return send(res, 404, NV.linkExpired());
       if (m === 'GET' && !mm[3]) {
         const docs = db.prepare('SELECT * FROM documents WHERE booking_id = ? ORDER BY created_at').all(id).filter(nurseCanSee);
-        const notes = db.prepare('SELECT * FROM exam_notes WHERE booking_id = ? ORDER BY created_at').all(id);
+        const notes = db.prepare("SELECT * FROM exam_notes WHERE booking_id = ? AND party = 'nurse' ORDER BY created_at").all(id);
+        db.prepare("UPDATE exam_notes SET seen_at = datetime('now') WHERE booking_id = ? AND party = 'nurse' AND author = 'office' AND seen_at IS NULL").run(id);
+        nurseNew();
         return send(res, 200, NV.examPage(nurse, b, docs, nmsg, notes));
       }
       if (m === 'POST' && mm[3] === 'note') {
         const f = await readBody(req);
         const body = String(f.body || '').trim().slice(0, 4000);
         if (body) db.prepare("INSERT INTO exam_notes (booking_id, nurse_id, author, body) VALUES (?, ?, 'nurse', ?)").run(id, nurse.id, body);
-        return redirect(res, `/nurse/b/${id}?msg=${encodeURIComponent('Note sent to Nutris.')}#notes`);
+        if (body) {
+          logEvent(id, `Nurse (${nurse.name}) sent an app message`);
+          mailer.queueEmail({ to: V.OFFICE_EMAIL, kind: 'message', bookingId: id, recipient: 'office', subject: `App message from ${nurse.name}: ${b.client_name}`,
+            text: `${nurse.name} wrote about ${b.client_name}'s exam on ${prettyDate(b.dme_date)}:\n\n${body}\n\nReply in the app:\n\n${appUrl(req)}/bookings/${id}#activity` });
+          live.emit({ t: 'msg', b: id, from: nurse.name, about: b.client_name || '', at: 'notes' });
+        }
+        return redirect(res, `/nurse/b/${id}?msg=${encodeURIComponent('Message sent to Nutris.')}#notes`);
       }
       if (m === 'POST' && mm[3] === 'called' && !b.cancelled) {
         if (!b.client_called) logEvent(id, `Prep call marked done by ${nurse.name}`);
@@ -799,7 +847,7 @@ async function handle(req, res) {
   }
   if (sess.role !== 's') return redirect(res, '/login');
   if (isNurseArea) return redirect(res, '/');
-  V.setUnread(db.prepare("SELECT COUNT(*) c FROM exam_notes WHERE author = 'nurse' AND read_at IS NULL").get().c);
+  V.setUnread(db.prepare("SELECT COUNT(*) c FROM exam_notes WHERE author IN ('nurse', 'firm') AND read_at IS NULL").get().c);
   V.setAppUrl(appUrl(req));
 
   if (p === '/live'
@@ -815,7 +863,7 @@ async function handle(req, res) {
       prepCalls: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? AND b.nurse_id IS NOT NULL AND b.client_called = 0 AND n.password_hash IS NOT NULL ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 2)),
       missingDocs: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND (b.demand_status IN (?, ?) OR b.response_status IN (?, ?)) ORDER BY b.dme_date`).all(t, ...MISSING, ...MISSING),
       upcoming: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 6)),
-      newNotes: db.prepare(NOTE_SELECT + " WHERE x.author = 'nurse' AND x.read_at IS NULL ORDER BY x.created_at DESC LIMIT 50").all(),
+      newNotes: db.prepare(NOTE_SELECT + " WHERE x.author IN ('nurse', 'firm') AND x.read_at IS NULL ORDER BY x.created_at DESC LIMIT 50").all(),
       urgent: db.prepare(`${BOOKING_SELECT} WHERE ${upcomingWhere} AND b.dme_date <= ? AND (b.nurse_id IS NULL OR (b.client_called = 0 AND n.password_hash IS NOT NULL) OR b.demand_status IN (?, ?) OR b.response_status IN (?, ?))
         ORDER BY b.dme_date, b.dme_time`).all(t, addDays(t, 2), ...MISSING, ...MISSING),
     };
@@ -889,8 +937,11 @@ async function handle(req, res) {
     const b = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
     const f = await readBody(req);
     const body = String(f.body || '').trim().slice(0, 4000);
-    if (b && body) db.prepare("INSERT INTO exam_notes (booking_id, nurse_id, author, body) VALUES (?, ?, 'office', ?)").run(id, b.nurse_id, body);
-    return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Reply sent. The nurse sees it in her app.')}#notes`);
+    const party = f.to === 'firm' ? 'firm' : 'nurse';
+    if (!b || !body || (party === 'nurse' && !b.nurse_id)) return redirect(res, `/bookings/${id}#activity`);
+    const told = officeMessage(b, party, body, appUrl(req));
+    const who = party === 'firm' ? 'law firm' : 'nurse';
+    return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(told ? `Message sent. The ${who} sees it in the app and got an email saying it is there.` : `Message saved. The ${who} has no Nutris account yet, so nobody was told. Create the account, or send an email instead.`)}#${party === 'firm' ? 'firmmsgs' : 'notes'}`);
   }
   if (p === '/notes' && m === 'GET') {
     const rows = db.prepare(NOTE_SELECT + " WHERE x.author = 'nurse' ORDER BY (x.read_at IS NULL) DESC, x.created_at DESC LIMIT 300").all();
@@ -1035,8 +1086,12 @@ async function handle(req, res) {
       const body = String(f.body || '').trim().slice(0, 4000);
       if (!body) return back('Type a note first.');
       if (f.to === 'nurse' && b.nurse_id) {
-        db.prepare("INSERT INTO exam_notes (booking_id, nurse_id, author, body) VALUES (?, ?, 'office', ?)").run(id, b.nurse_id, body);
-        return back('Message sent to the nurse. She sees it in her app.');
+        const told = officeMessage(b, 'nurse', body, appUrl(req));
+        return back(told ? 'Message sent to the nurse. It is in the app and an email says it is there.' : 'Message saved. The nurse has no Nutris account yet, so nobody was told.');
+      }
+      if (f.to === 'firm') {
+        const told = officeMessage(b, 'firm', body, appUrl(req));
+        return back(told ? 'Message sent to the law firm. It is in their account and an email says it is there.' : 'Message saved, but this law firm has no Nutris account yet, so nobody was told. Create their account or send an email instead.');
       }
       db.prepare('INSERT INTO booking_activity (booking_id, body) VALUES (?, ?)').run(id, body);
       return back('Note added.');
@@ -1147,8 +1202,8 @@ async function handle(req, res) {
       const nurse = b.nurse_id ? db.prepare('SELECT * FROM nurses WHERE id = ?').get(b.nurse_id) : null;
       const docs = db.prepare('SELECT * FROM documents WHERE booking_id = ? ORDER BY created_at').all(id);
       const notes = db.prepare(NOTE_SELECT + ' WHERE x.booking_id = ? ORDER BY x.created_at').all(id);
-      db.prepare("UPDATE exam_notes SET read_at = datetime('now') WHERE booking_id = ? AND author = 'nurse' AND read_at IS NULL").run(id);
-      V.setUnread(db.prepare("SELECT COUNT(*) c FROM exam_notes WHERE author = 'nurse' AND read_at IS NULL").get().c);
+      db.prepare("UPDATE exam_notes SET read_at = datetime('now') WHERE booking_id = ? AND author IN ('nurse', 'firm') AND read_at IS NULL").run(id);
+      V.setUnread(db.prepare("SELECT COUNT(*) c FROM exam_notes WHERE author IN ('nurse', 'firm') AND read_at IS NULL").get().c);
       const outbox = db.prepare('SELECT * FROM outbox WHERE booking_id = ? ORDER BY id DESC LIMIT 100').all(id);
       const team = db.prepare('SELECT * FROM booking_activity WHERE booking_id = ? ORDER BY id DESC').all(id);
       const items = db.prepare('SELECT * FROM invoice_items WHERE booking_id = ? ORDER BY sort, id').all(id);
