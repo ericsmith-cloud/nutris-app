@@ -84,7 +84,7 @@ function logChanges(id, before, after, where = '') {
 function tempPassword() { const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'; return Array.from(crypto.randomBytes(10), (x) => ABC[x % ABC.length]).join(''); }
 function firmLoginEmail(u, firmName, pw, base) {
   return mailer.queueEmail({ to: u.email, kind: 'firm-login', subject: 'Your Nutris account login',
-    text: `Hi ${String(u.name).split(' ')[0]},\n\nWe set up a Nutris account for you${firmName ? ` at ${firmName}` : ''}. Use it for your current and future exams:\n\n• Book a nurse in seconds, with no retyping\n• See every exam, its status and your nurse\n• Upload demand and response letters by dragging them in\n• Keep your full history in one place\n\nEmail: ${u.email}\nTemporary password: ${pw}\n\nSign in here:\n${base}/firm/login\n\nRight after you sign in you'll choose your own password. The temporary password works once and expires in 7 days.\n\nPrefer not to use the account? No problem. You can always email or call us and we'll enter everything for you.\n\nThank you,\nNutris Legal Nurse Consultants\n1-833-WE-DO-DME’s · ${V.OFFICE_EMAIL}` });
+    text: `Hi ${String(u.name).split(' ')[0]},\n\nWe set up a Nutris account for you${firmName ? ` at ${firmName}` : ''}. Use it for your current and future exams:\n\n• Book a nurse in seconds, with no retyping\n• See every exam, its status and your nurse\n• Upload demand and response letters by dragging them in\n• Keep your full history in one place\n\nEmail: ${u.email}\nTemporary password: ${pw}\n\nSign in here:\n${base}/firm/login\n\nRight after you sign in you'll choose your own password. The temporary password works once and expires in 7 days.\n\nPrefer not to use the account? No problem. You can always email or call us and we'll enter everything for you.\n\nThank you for choosing Nutris\n1-833-WE-DO-DME’s · ${V.OFFICE_EMAIL}` });
 }
 // From a booking the office typed in: give the firm's contact a login so they can follow this exam and book future ones.
 // Returns a short sentence for the office about what happened.
@@ -155,7 +155,9 @@ function formBooking(f, files, { lawFirm, firmId, firmUserId = null }) {
 
 // Confirmation email to the firm after a request (held in the outbox until email is set up).
 function sendRequestEmail(req, id, b) {
-  const mail = FV.requestEmail(b, appUrl(req));
+  db.fillUploadTokens();
+  const row = db.prepare('SELECT upload_token FROM bookings WHERE id = ?').get(id);
+  const mail = FV.requestEmail({ ...b, upload_token: row && row.upload_token }, appUrl(req));
   mailer.queueEmail({ to: b.requested_email, subject: mail.subject, text: mail.text, kind: 'request-received', bookingId: id });
 }
 
@@ -343,7 +345,9 @@ const BOOKING_COLS = ['dme_date', 'dme_time', 'law_firm', 'requested_by', 'reque
 function insertBooking(b) {
   const row = Object.fromEntries(BOOKING_COLS.map((c) => [c, b[c] ?? null]));
   row.source = b.source || 'staff';
-  return db.prepare(`INSERT INTO bookings (${BOOKING_COLS.join(', ')}) VALUES (${BOOKING_COLS.map((c) => ':' + c).join(', ')})`).run(row).lastInsertRowid;
+  const newId = db.prepare(`INSERT INTO bookings (${BOOKING_COLS.join(', ')}) VALUES (${BOOKING_COLS.map((c) => ':' + c).join(', ')})`).run(row).lastInsertRowid;
+  db.fillUploadTokens();
+  return newId;
 }
 
 function cleanFirm(f) {
@@ -420,6 +424,37 @@ async function handle(req, res) {
   }
   // Law firms no longer sign themselves up: the office makes every account.
   if (p === '/firm/signup') return redirect(res, '/firm/login');
+  // Private "add documents" link from reminder emails: /u/<token>. No sign-in; upload only.
+  if ((mm = p.match(/^\/u\/([a-f0-9]{32})$/))) {
+    const b = db.prepare('SELECT * FROM bookings WHERE upload_token = ?').get(mm[1]);
+    if (!b || b.cancelled || b.dme_date < addDays(today(), -30)) return send(res, b ? 410 : 404, FV.addDocsGone());
+    const have = () => { const h = { demand: 0, response: 0, other: 0 }; db.prepare("SELECT kind, COUNT(*) c FROM documents WHERE booking_id = ? AND kind IN ('demand', 'response', 'other') AND uploaded_by = 'firm' GROUP BY kind").all(b.id).forEach((r) => { h[r.kind] = r.c; });
+      if (b.demand_status === 'Received') h.demand = h.demand || 1; if (b.response_status === 'Received') h.response = h.response || 1; return h; };
+    if (m === 'GET') return send(res, 200, FV.addDocsPage(b, have(), url.searchParams.get('msg') || ''), { 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' });
+    if (m === 'POST') {
+      const json = (o, code = 200) => send(res, code, JSON.stringify(o), { 'Content-Type': 'application/json; charset=utf-8' });
+      let parsed;
+      try { parsed = parseMultipart(await readRaw(req, 3 * FIRM_FILE_MAX + MB), req.headers['content-type']); }
+      catch (e) { return json({ error: 'That file is too large. Files can be up to 15 MB each.' }, 413); }
+      const ajax = parsed.fields.ajax === '1';
+      const DOC_EXT = ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'heic', 'tif', 'tiff', 'txt'];
+      const got = [];
+      const take = (kind, file) => {
+        if (!file || !file.data.length) return;
+        if (!DOC_EXT.includes(fileExt(file.filename))) return;
+        const saved = saveDoc(b.id, kind, file, FIRM_FILE_MAX, 'firm');
+        if (!saved) return;
+        if (kind === 'demand') db.prepare("UPDATE bookings SET demand_status = 'Received' WHERE id = ?").run(b.id);
+        if (kind === 'response') db.prepare("UPDATE bookings SET response_status = 'Received' WHERE id = ?").run(b.id);
+        got.push(saved);
+      };
+      if (ajax) take(['demand', 'response', 'other'].includes(parsed.fields.kind) ? parsed.fields.kind : 'other', parsed.files.file);
+      else for (const k of ['demand', 'response', 'other']) take(k, parsed.files[`${k}_file`]);
+      if (got.length) logEvent(b.id, `Law firm added ${got.length > 1 ? 'documents' : 'a document'} from the email link: ${got.join(', ')}`);
+      if (ajax) return got.length ? json({ ok: true, name: got[0] }) : json({ error: 'That file could not be added. Use a PDF, Word file or photo, up to 15 MB.' }, 400);
+      return redirect(res, `/u/${mm[1]}?msg=${encodeURIComponent(got.length ? `Received: ${got.join(', ')}. Thank you.` : 'No file was added. Use a PDF, Word file or photo, up to 15 MB.')}`);
+    }
+  }
   // Twilio calls this when someone replies to a Nutris text. STOP turns texts off for that number;
   // every reply is forwarded to the office inbox so nothing is missed.
   if (p === '/twilio/inbound' && m === 'POST') {
@@ -687,8 +722,10 @@ async function handle(req, res) {
   if (sess.role !== 's') return redirect(res, '/login');
   if (isNurseArea) return redirect(res, '/');
   V.setUnread(db.prepare("SELECT COUNT(*) c FROM exam_notes WHERE author = 'nurse' AND read_at IS NULL").get().c);
+  V.setAppUrl(appUrl(req));
 
-  if (p === '/live' && m === 'GET') return live.stream(req, res);
+  if (p === '/live'
+ && m === 'GET') return live.stream(req, res);
   const msg = url.searchParams.get('msg') || '';
   const t = today();
 
@@ -942,7 +979,7 @@ async function handle(req, res) {
       const $ = (n) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const lines = list.map((x) => `  ${x.name}${x.qty !== 1 ? ` (${x.qty} x ${$(x.price)})` : ''}: ${$(x.qty * x.price)}`).join('\n');
       mailer.queueEmail({ to: b.requested_email, kind: 'invoice', bookingId: id, recipient: 'firm', subject: `Invoice ${no}: ${b.client_name}, DME ${b.dme_date}`,
-        text: `Hello${b.requested_by ? ' ' + String(b.requested_by).split(' ')[0] : ''},\n\nPlease find the invoice for ${b.client_name}'s defense medical exam on ${b.dme_date}${b.doctor ? ` with ${b.doctor}` : ''}.\n\nInvoice: ${no}\n${lines}\nTotal: ${$(total(list))}\n\nQuestions about this invoice? Reply to this email or call 1-833-WE-DO-DME’s.\n\nThank you,\nNutris Legal Nurse Consultants` });
+        text: `Hello${b.requested_by ? ' ' + String(b.requested_by).split(' ')[0] : ''},\n\nPlease find the invoice for ${b.client_name}'s defense medical exam on ${b.dme_date}${b.doctor ? ` with ${b.doctor}` : ''}.\n\nInvoice: ${no}\n${lines}\nTotal: ${$(total(list))}\n\nQuestions about this invoice? Reply to this email or call 1-833-WE-DO-DME’s.\n\nThank you for choosing Nutris\n1-833-WE-DO-DME’s · ${V.OFFICE_EMAIL}` });
       db.prepare("UPDATE bookings SET invoice_sent_at = datetime('now') WHERE id = ?").run(id);
       logEvent(id, `Invoice ${no} sent to the law firm (${b.requested_email})`);
       return back(mailer.enabled() ? `Invoice ${no} emailed to ${b.requested_email}.` : `Invoice ${no} saved to send once email is set up.`, 'invoice');
@@ -973,7 +1010,7 @@ async function handle(req, res) {
     const b = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(id);
     if (!b) return redirect(res, '/bookings');
     const nurse = b.nurse_id ? db.prepare('SELECT * FROM nurses WHERE id = ?').get(b.nurse_id) : null;
-    const list = auto.everyoneEmails(b, nurse);
+    const list = auto.everyoneEmails(b, nurse, appUrl(req));
     list.forEach((e) => mailer.queueEmail({ to: e.to, subject: e.subject, text: e.text, kind: 'reminder', bookingId: id, recipient: e.who }));
     const names = list.map((e) => ({ firm: 'law firm', nurse: 'nurse', client: 'client' }[e.who]));
     return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(list.length ? `Emailed the ${names.join(', ')}.` : 'No email addresses on file to send to.')}#needs`);

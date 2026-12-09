@@ -1082,3 +1082,14 @@ html.pgdark .jsave { background: linear-gradient(transparent, #111C25 35%); }
 .lp-form .lp-file input[type=file], .lp-form input[type=file] { color: #16212B; background: #fff; font-size: 14px; }
 .lp-form input[type=file]::file-selector-button { font: inherit; font-weight: 600; color: #0B1720; background: #E3EDF5; border: 1px solid #B9C9D6; border-radius: 6px; padding: 5px 12px; margin-right: 10px; cursor: pointer; }
 .lp-form input[type=file]::file-selector-button:hover { background: #D2E3F0; }
+
+/* Only the Nurse Assigned cell turns green when a nurse is still needed; the line keeps its own color (purple if info is missing, otherwise yellow). */
+.hsheet tbody tr:not(.cx):not(.off) td.hnurse.need:not(.hrow) { background: #35C22B; } .hsheet tbody tr:not(.cx):not(.off) td.hnurse.need a { color: #000; font-weight: 700; }
+.hkey .k-g { background: #35C22B; }
+
+/* Public "add documents" page (opened from the link in reminder emails) */
+.uwrap { max-width: 640px; margin: 24px auto; padding: 0 14px; } .ulogo { display:block; text-align:center; margin-bottom: 14px; } .ulogo img { height: 56px; width: auto; }
+.uwrap h1 { margin: 0 0 6px; } .ufor { margin: 0 0 14px; color: var(--text); } .uzones { display:flex; flex-direction:column; gap: 12px; margin: 0 0 12px; } .ucontact { text-align:center; }
+.udrop { display:flex !important; flex-direction:column; align-items:center; gap: 3px; padding: 22px 14px; border: 2px dashed #9FB4C4; border-radius: 12px; background: #F6F9FB; color: var(--muted); cursor:pointer; text-align:center; font-weight: 400 !important; }
+.udrop strong { font-size: 16px; color: var(--navy); } .udrop:hover, .udrop.over { border-color: var(--teal); background: var(--bluebg); } .udrop.has { border-style: solid; border-color: #7CC79A; background: #F1FAF4; }
+.udfiles { display:flex; flex-direction:column; gap: 2px; } .udfile { color: var(--ok); font-weight: 700; } .udstat { font-weight: 700; color: var(--teal); min-height: 1.1em; } .udstat.bad { color: #C5221F; }
