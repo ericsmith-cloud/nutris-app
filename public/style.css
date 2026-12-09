@@ -902,12 +902,14 @@ body.dragging::after { content: 'Drop to upload'; position: fixed; inset: 10px; 
 .hsheet tbody tr td[contenteditable]:focus:not(.hrow), .hsheet tbody tr:nth-child(even) td[contenteditable]:focus:not(.hrow), .hsheet tbody tr.r-miss td[contenteditable].blank:focus:not(.hrow) { background: #fff; }
 .hkey { display:inline-flex; gap: 10px; align-items:center; margin-right: 10px; font-weight: 600; color: var(--text); } .hkey i { display:inline-block; width: 14px; height: 14px; border: 1px solid #000; margin-right: -4px; vertical-align: middle; } .hkey .k-y { background: #FFF27A; } .hkey .k-g { background: #6FD667; } .hkey .k-p { background: #D6CBEF; } .hkey .k-b { background: #B4D2F1; }
 
-/* Calendar: a soft tinted background instead of bright white, easier on the eyes. Job colors are unchanged. */
-.calcard { background: #F7F9FB; }
-.cdow { background: #E9EEF3; } .cday { background: #F1F4F8; } .cday.wkend { background: #EAEFF4; } .cday.other { background: #E3E9EF; }
-.wcol { background: #F1F4F8; } .wcol.wkend { background: #EAEFF4; }
-.calcard .dgrid .dhead, .calcard .dgrid.one .dhead { background: #E9EEF3; } .calcard .dallday { background: #EDF1F5; } .calcard .dbody { background: #F1F4F8; } .calcard .dcol.today { background-color: #EEF5F1; }
-.calcard .drow { background: #F7F9FB; } .calcard .dsum div { background: #E9EEF3; } .calcard .calview { background: #E9EEF3; }
+/* Calendar: a darker soft tint behind the days instead of bright white, so the job boxes stand out and it is easier on the eyes. Job colors are unchanged. */
+.calcard { background: #F4F6F9; }
+.cdow { background: #D5DDE5; } .cday { background: #E2E8EE; } .cday.wkend { background: #DAE1E8; } .cday.other { background: #D0D8E0; } .cday.today { background: #DCEADF; }
+.wcol { background: #E2E8EE; } .wcol.wkend { background: #DAE1E8; } .wcol.today { background: #DCEADF; }
+.calcard .dgrid .dhead, .calcard .dgrid.one .dhead { background: #D5DDE5; } .calcard .dallday { background: #DBE2E9; } .calcard .dbody { background: #E2E8EE; } .calcard .dcol.today { background-color: #DCEADF; }
+.calcard .dcol { background-image: linear-gradient(to bottom, #C9D2DB 1px, transparent 1px); } .calgrid, .cdow, .cday, .wgrid, .wcol, .whead, .calcard .dgrid, .calcard .dcol { border-color: #C9D2DB; }
+.calcard .drow { background: #F4F6F9; } .calcard .dsum div { background: #E2E8EE; } .calcard .calview { background: #E2E8EE; }
+.calcard .dx, .wev, .cev { box-shadow: 0 1px 2px rgba(11,23,32,.14); }
 .nsearchbar { display:flex; align-items:center; gap: 12px; margin: 0 0 14px; } .nsearch { flex: 1; max-width: 520px; font: inherit; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 .noemail { color: var(--warn); font-style: normal; } .candsearch { width: 100%; max-width: 460px; font: inherit; padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; margin: 4px 0 10px; }
 .candmail { font-size: 13px; } .candmail a { color: var(--teal); text-decoration: none; }
