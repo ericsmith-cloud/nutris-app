@@ -938,9 +938,12 @@ async function handle(req, res) {
     const f = await readBody(req);
     const body = String(f.body || '').trim().slice(0, 4000);
     const party = f.to === 'firm' ? 'firm' : 'nurse';
-    if (!b || !body || (party === 'nurse' && !b.nurse_id)) return redirect(res, `/bookings/${id}#activity`);
+    const toInbox = f.back === 'messages';
+    if (!b || !body || (party === 'nurse' && !b.nurse_id)) return redirect(res, toInbox ? '/messages' : `/bookings/${id}#activity`);
     const told = officeMessage(b, party, body, appUrl(req));
+    db.prepare("UPDATE exam_notes SET read_at = datetime('now') WHERE booking_id = ? AND party = ? AND author <> 'office' AND read_at IS NULL").run(id, party);
     const who = party === 'firm' ? 'law firm' : 'nurse';
+    if (toInbox) return redirect(res, `/messages?msg=${encodeURIComponent(told ? `Message sent. The ${who} sees it in the app and got an email saying it is there.` : `Message saved, but the ${who} has no Nutris account yet, so nobody was told. Create the account, or send an email instead.`)}`);
     return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(told ? `Message sent. The ${who} sees it in the app and got an email saying it is there.` : `Message saved. The ${who} has no Nutris account yet, so nobody was told. Create the account, or send an email instead.`)}#${party === 'firm' ? 'firmmsgs' : 'notes'}`);
   }
   if (p === '/notes' && m === 'GET') {
@@ -1526,6 +1529,26 @@ async function handle(req, res) {
     }
     const recent = db.prepare("SELECT * FROM outbox WHERE kind = 'auto' ORDER BY id DESC LIMIT 100").all();
     return send(res, 200, FV.automationsPage(auto.getSettings(), auto.RULES, recent, mailer.enabled(), msg, { textOn: mailer.textEnabled(), hook: `${appUrl(req)}/twilio/inbound` }));
+  }
+  // Messages: every conversation with nurses and law firms in one place, plus a box to start a new one.
+  if (p === '/messages' && m === 'GET') {
+    const notes = db.prepare(`SELECT x.*, b.client_name, b.dme_date, b.law_firm, n.name AS nurse_name FROM exam_notes x JOIN bookings b ON b.id = x.booking_id LEFT JOIN nurses n ON n.id = b.nurse_id
+      WHERE x.created_at >= datetime('now', '-90 days') ORDER BY x.created_at`).all();
+    const threads = new Map();
+    for (const x of notes) {
+      const k = `${x.booking_id}:${x.party || 'nurse'}`;
+      if (!threads.has(k)) threads.set(k, { id: x.booking_id, party: x.party || 'nurse', client: x.client_name, date: x.dme_date, who: (x.party === 'firm' ? x.law_firm : x.nurse_name) || (x.party === 'firm' ? 'Law firm' : 'Nurse'), list: [], unread: 0 });
+      const th = threads.get(k); th.list.push(x); th.last = x.created_at;
+      if (x.author !== 'office' && !x.read_at) th.unread++;
+    }
+    const people = db.prepare(`SELECT b.id, b.client_name, b.dme_date, b.law_firm, b.requested_by, b.nurse_id, b.firm_id, b.firm_user_id, n.name AS nurse_name, (n.password_hash IS NOT NULL) AS nurse_on_app,
+      EXISTS(SELECT 1 FROM firm_users u WHERE u.status = 'active' AND (u.id = b.firm_user_id OR (u.firm_id IS NOT NULL AND u.firm_id = b.firm_id))) AS firm_on_app
+      FROM bookings b LEFT JOIN nurses n ON n.id = b.nurse_id WHERE b.cancelled = 0 AND b.dme_date BETWEEN ? AND ? ORDER BY b.dme_date, b.dme_time`).all(addDays(t, -30), addDays(t, 60));
+    return send(res, 200, FV.messagesPage([...threads.values()].sort((a, z) => (z.unread ? 1 : 0) - (a.unread ? 1 : 0) || String(z.last).localeCompare(String(a.last))), people, msg));
+  }
+  if ((mm = p.match(/^\/messages\/read\/(\d+)\/(nurse|firm)$/)) && m === 'POST') {
+    db.prepare("UPDATE exam_notes SET read_at = datetime('now') WHERE booking_id = ? AND party = ? AND author <> 'office' AND read_at IS NULL").run(Number(mm[1]), mm[2]);
+    return redirect(res, '/messages');
   }
   // Texts sent from the office's own phone: nurses, law firms and clients.
   if (p === '/texts' && m === 'GET') return send(res, 200, FV.textsPage(textGroups(t, appUrl(req)), msg));
