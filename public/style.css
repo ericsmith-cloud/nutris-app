@@ -1115,3 +1115,12 @@ html.pgdark .jtool.danger { color: #FFA198; } html.pgdark .jtool.danger svg { st
 .ntxbtns form.inline{display:inline;margin:0}
 html.pgdark .ntxbody{background:#1b1740;color:#f2f0ff;border-color:#4a3f8a}
 html.pgdark .ntxlist li{border-bottom-color:rgba(255,255,255,.12)}
+
+.ntxtools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+.ntxsearch,.obsearch{flex:1;min-width:240px;padding:9px 12px;border:1px solid #c9d6e6;border-radius:8px;font:inherit;background:#fff;color:#1c1640}
+.obsearch{flex:none;width:280px}
+.ntxtabs{display:flex;flex-wrap:wrap;gap:6px}
+.ntxmine{margin-top:12px;padding-top:10px;border-top:1px dashed rgba(36,22,81,.18)}
+.ntxmynum{padding:7px 10px;border:1px solid #c9d6e6;border-radius:8px;font:inherit;width:190px;background:#fff;color:#1c1640}
+html.pgdark .ntxsearch,html.pgdark .obsearch,html.pgdark .ntxmynum{background:#1b1740;color:#f2f0ff;border-color:#4a3f8a}
+html.pgdark .ntxmine{border-top-color:rgba(255,255,255,.2)}

@@ -52,56 +52,79 @@ const FIRM_DOC_KINDS = ['demand', 'response', 'other'];
 
 // Build and save a booking from a firm's form (public link or firm account). Returns { error } or { id, b }.
 // Job Notes: the app records what happens to a booking (nurse assigned, details changed, files removed, paid...).
-function nurseTextGroups(t, base = '') {
-  const rows = db.prepare(`SELECT b.id, b.client_name, b.client_phone, b.address, b.city, b.state, b.zip, b.law_firm, b.doctor, b.dme_date, b.dme_time, b.client_called, b.report_received, n.id AS nid, n.name AS nname, n.phone AS nphone,
+// Texts the office sends from its own phone: who still owes what (nurses, law firms) and exam reminders (clients).
+function textGroups(t, base = '') {
+  const rows = db.prepare(`SELECT b.*, n.name AS nname, n.phone AS nphone,
     (SELECT COUNT(*) FROM documents d WHERE d.booking_id = b.id AND d.kind = 'summary') AS has_summary,
-    (SELECT COUNT(*) FROM documents d WHERE d.booking_id = b.id AND d.kind = 'audio') AS has_audio
-    FROM bookings b JOIN nurses n ON n.id = b.nurse_id WHERE b.cancelled = 0 AND b.dme_date BETWEEN ? AND ? ORDER BY n.name, b.dme_date, b.dme_time`).all(addDays(t, -30), addDays(t, 3));
-  const sent = new Map(db.prepare('SELECT nurse_id, MAX(created_at) AS at FROM nurse_texts WHERE day = ? GROUP BY nurse_id').all(t).map((r) => [r.nurse_id, r.at]));
-  const by = new Map();
-  for (const b of rows) {
-    const need = [];
-    const before = b.dme_date >= t;
-    if (before) { if (!b.client_called) need.push('prep call with the client'); }
-    else if (!b.report_received) { if (!b.has_summary) need.push('nurse summary'); if (!b.has_audio) need.push('exam audio'); }
-    if (!need.length) continue;
-    if (!by.has(b.nid)) by.set(b.nid, { id: b.nid, name: b.nname, phone: b.nphone, e164: mailer.e164(b.nphone) || '', items: [] });
-    by.get(b.nid).items.push({ id: b.id, client: b.client_name || 'Client', phone: b.client_phone || '', where: [b.address, b.city, [b.state, b.zip].filter(Boolean).join(' ')].filter(Boolean).join(', '), firm: b.law_firm || '', doctor: b.doctor || '', date: b.dme_date, time: b.dme_time, when: before ? 'before' : 'after', need });
-  }
-  const groups = [...by.values()];
+    (SELECT COUNT(*) FROM documents d WHERE d.booking_id = b.id AND d.kind = 'audio') AS has_audio,
+    (SELECT COUNT(*) FROM documents d WHERE d.booking_id = b.id AND d.kind = 'demand') AS has_demand,
+    (SELECT COUNT(*) FROM documents d WHERE d.booking_id = b.id AND d.kind = 'response') AS has_response
+    FROM bookings b LEFT JOIN nurses n ON n.id = b.nurse_id WHERE b.cancelled = 0 AND b.dme_date BETWEEN ? AND ? ORDER BY b.dme_date, b.dme_time`).all(addDays(t, -30), addDays(t, 14));
+  const sent = new Map(db.prepare('SELECT who_key, MAX(created_at) AS at FROM texts_sent WHERE day = ? GROUP BY who_key').all(t).map((r) => [r.who_key, r.at]));
   const day = (ymd) => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-  const whenBefore = (i) => `${i.date === t ? 'TODAY' : i.date === addDays(t, 1) ? `Tomorrow (${day(i.date)})` : day(i.date)}${i.time ? ' at ' + prettyTime(i.time) : ''}`;
-  const link = base ? `${base}/nurse` : '';
-  // Everything the nurse needs for one exam, one fact per line. Blank facts are left out.
-  const block = (i) => [
-    `Client: ${i.client}${i.phone ? ', ' + i.phone : ''}`,
-    `Exam: ${i.when === 'before' ? whenBefore(i) : day(i.date)}`,
-    i.where && `Address: ${i.where}`,
-    i.doctor && `Doctor: ${i.doctor}`,
-    i.firm && `Law firm: ${i.firm}`,
-    i.when === 'after' && `Still needed: ${i.need.join(' and ')}`,
-  ].filter(Boolean).join('\n');
-  for (const g of groups) {
-    const first = String(g.name || '').split(' ')[0] || 'there';
-    const before = g.items.filter((i) => i.when === 'before');
-    const after = g.items.filter((i) => i.when === 'after');
-    let body;
-    if (g.items.length === 1 && before.length) {
-      body = `Hi ${first}, it's Nutris. Friendly reminder: please call your client before the exam, then mark the prep call done in the Nutris app.\n\n${block(before[0])}`;
-    } else if (g.items.length === 1) {
-      const i = after[0];
-      body = `Hi ${first}, it's Nutris. Thank you for covering this exam. We still need your ${i.need.join(' and ')}. Could you upload ${i.need.length > 1 ? 'them' : 'it'} in the Nutris app today?\n\n${block(i)}`;
-    } else {
-      const parts = [`Hi ${first}, it's Nutris. A few things we still need from you:`];
-      if (before.length) parts.push(`\nPREP CALLS (please call the client, then mark it done):\n\n${before.map(block).join('\n\n')}`);
-      if (after.length) parts.push(`\nFINISHED EXAMS (please upload today):\n\n${after.map(block).join('\n\n')}`);
-      body = parts.join('\n');
+  const whenText = (i) => `${i.date === t ? 'TODAY' : i.date === addDays(t, 1) ? `Tomorrow (${day(i.date)})` : day(i.date)}${i.time ? ' at ' + prettyTime(i.time) : ''}`;
+  const by = new Map();
+  const group = (key, kind, name, phone) => { if (!by.has(key)) by.set(key, { key, kind, name: name || 'No name', phone: phone || '', e164: mailer.e164(phone) || '', items: [] }); return by.get(key); };
+  const item = (b, when, need) => ({ id: b.id, client: b.client_name || 'Client', phone: b.client_phone || '', where: [b.address, b.city, [b.state, b.zip].filter(Boolean).join(' ')].filter(Boolean).join(', '),
+    firm: b.law_firm || '', doctor: b.doctor || '', nurse: b.nname || '', date: b.dme_date, time: b.dme_time, when, need, token: b.upload_token || '' });
+  for (const b of rows) {
+    const before = b.dme_date >= t;
+    // Nurses: prep call in the next 3 days, summary and audio after the exam.
+    if (b.nurse_id) {
+      const need = [];
+      if (before) { if (b.dme_date <= addDays(t, 3) && !b.client_called) need.push('prep call with the client'); }
+      else if (!b.report_received) { if (!b.has_summary) need.push('nurse summary'); if (!b.has_audio) need.push('exam audio'); }
+      if (need.length) group(`n:${b.nurse_id}`, 'nurse', b.nname, b.nphone).items.push(item(b, before ? 'before' : 'after', need));
     }
-    g.text = `${body}${link ? `\n\nNutris app: ${link}` : ''}\n\nThank you,\nNutris\n1-833-933-6363`;
-    g.urgent = before.some((i) => i.date <= addDays(t, 1));
-    g.textedAt = sent.has(g.id) ? prettyStamp(sent.get(g.id)).split(', ').pop() : '';
+    if (!before) continue;
+    // Law firms: anything still missing for an exam in the next 14 days.
+    const fneed = [MISSING.includes(b.demand_status) && !b.has_demand && 'demand letter / exam notice', MISSING.includes(b.response_status) && !b.has_response && 'response / objection letter',
+      !b.client_phone && "client's phone number", !(b.address && b.city) && 'exam address', !b.dme_time && 'exam time', !b.doctor && "doctor's name"].filter(Boolean);
+    if (fneed.length) {
+      const fk = mailer.e164(b.requested_phone) || `${b.law_firm || ''}|${b.requested_by || ''}`;
+      const g = group(`f:${fk}`, 'firm', [b.requested_by, b.law_firm].filter(Boolean).join(', ') || 'Law firm', b.requested_phone);
+      g.first = String(b.requested_by || '').split(' ')[0];
+      g.items.push(item(b, 'before', fneed));
+    }
+    // Clients: a reminder for an exam in the next 3 days.
+    if (b.dme_date <= addDays(t, 3)) group(`c:${b.id}`, 'client', b.client_name, b.client_phone).items.push(item(b, 'before', ['exam reminder']));
   }
-  groups.sort((x, y) => (x.textedAt ? 1 : 0) - (y.textedAt ? 1 : 0) || (y.urgent ? 1 : 0) - (x.urgent ? 1 : 0) || x.name.localeCompare(y.name));
+  const link = base ? `${base}/nurse` : '';
+  const nurseBlock = (i) => [`Client: ${i.client}${i.phone ? ', ' + i.phone : ''}`, `Exam: ${i.when === 'before' ? whenText(i) : day(i.date)}`, i.where && `Address: ${i.where}`, i.doctor && `Doctor: ${i.doctor}`,
+    i.firm && `Law firm: ${i.firm}`, i.when === 'after' && `Still needed: ${i.need.join(' and ')}`].filter(Boolean).join('\n');
+  const firmBlock = (i) => [`Client: ${i.client}`, `Exam: ${whenText(i)}`, i.where && `Address: ${i.where}`, `Still needed: ${i.need.join(', ')}`,
+    base && i.token && i.need.some((x) => x.includes('letter')) && `Add the letters here: ${base}/u/${i.token}`].filter(Boolean).join('\n');
+  const groups = [...by.values()];
+  for (const g of groups) {
+    const first = (g.kind === 'firm' ? g.first : String(g.name || '').split(' ')[0]) || '';
+    if (g.kind === 'nurse') {
+      const before = g.items.filter((i) => i.when === 'before');
+      const after = g.items.filter((i) => i.when === 'after');
+      let body;
+      if (g.items.length === 1 && before.length) body = `Hi ${first || 'there'}, it's Nutris. Friendly reminder: please call your client before the exam, then mark the prep call done in the Nutris app.\n\n${nurseBlock(before[0])}`;
+      else if (g.items.length === 1) body = `Hi ${first || 'there'}, it's Nutris. Thank you for covering this exam. We still need your ${after[0].need.join(' and ')}. Could you upload ${after[0].need.length > 1 ? 'them' : 'it'} in the Nutris app today?\n\n${nurseBlock(after[0])}`;
+      else {
+        const parts = [`Hi ${first || 'there'}, it's Nutris. A few things we still need from you:`];
+        if (before.length) parts.push(`\nPREP CALLS (please call the client, then mark it done):\n\n${before.map(nurseBlock).join('\n\n')}`);
+        if (after.length) parts.push(`\nFINISHED EXAMS (please upload today):\n\n${after.map(nurseBlock).join('\n\n')}`);
+        body = parts.join('\n');
+      }
+      g.text = `${body}${link ? `\n\nNutris app: ${link}` : ''}\n\nThank you,\nNutris\n1-833-933-6363`;
+      g.urgent = before.some((i) => i.date <= addDays(t, 1));
+    } else if (g.kind === 'firm') {
+      g.text = `Hello${first ? ' ' + first : ''}, this is Nutris. For ${g.items.length > 1 ? 'these upcoming exams' : 'this upcoming exam'} we still need a few things from your office:\n\n${g.items.map(firmBlock).join('\n\n')}\n\nYou can reply here or email ${V.OFFICE_EMAIL}.\n\nThank you for choosing Nutris\n1-833-933-6363`;
+      g.urgent = g.items.some((i) => i.date <= addDays(t, 2));
+    } else {
+      const i = g.items[0];
+      const nfirst = String(i.nurse || '').split(' ')[0];
+      g.text = `Hello${first ? ' ' + first : ''}, this is Nutris. A Nutris nurse will be with you at your medical exam.\n\n${[`Exam: ${whenText(i)}`, i.where && `Address: ${i.where}`, i.doctor && `Doctor: ${i.doctor}`,
+        nfirst ? `Your nurse: ${nfirst}, who will call you before the exam` : 'Your nurse will call you before the exam'].filter(Boolean).join('\n')}\n\nQuestions? Call 1-833-933-6363.\n\nThank you for choosing Nutris`;
+      g.urgent = i.date <= addDays(t, 1);
+    }
+    g.textedAt = sent.has(g.key) ? prettyStamp(sent.get(g.key)).split(', ').pop() : '';
+  }
+  const order = { nurse: 0, firm: 1, client: 2 };
+  groups.sort((x, y) => (x.textedAt ? 1 : 0) - (y.textedAt ? 1 : 0) || (y.urgent ? 1 : 0) - (x.urgent ? 1 : 0) || order[x.kind] - order[y.kind] || x.name.localeCompare(y.name));
   return groups;
 }
 
@@ -1449,13 +1472,15 @@ async function handle(req, res) {
     const recent = db.prepare("SELECT * FROM outbox WHERE kind = 'auto' ORDER BY id DESC LIMIT 100").all();
     return send(res, 200, FV.automationsPage(auto.getSettings(), auto.RULES, recent, mailer.enabled(), msg, { textOn: mailer.textEnabled(), hook: `${appUrl(req)}/twilio/inbound` }));
   }
-  // Nurse texts sent from the office's own phone: who still owes what, before or after the exam.
-  if (p === '/texts' && m === 'GET') return send(res, 200, FV.nurseTextsPage(nurseTextGroups(t, appUrl(req)), msg));
-  if ((mm = p.match(/^\/texts\/(\d+)\/done$/)) && m === 'POST') {
-    const g = nurseTextGroups(t, appUrl(req)).find((x) => x.id === Number(mm[1]));
+  // Texts sent from the office's own phone: nurses, law firms and clients.
+  if (p === '/texts' && m === 'GET') return send(res, 200, FV.textsPage(textGroups(t, appUrl(req)), msg));
+  if (p === '/texts/done' && m === 'POST') {
+    const f = await readBody(req);
+    const g = textGroups(t, appUrl(req)).find((x) => x.key === f.key);
     if (!g) return redirect(res, '/texts');
-    db.prepare('INSERT INTO nurse_texts (nurse_id, day, body) VALUES (?, ?, ?)').run(g.id, t, g.text);
-    for (const i of g.items) logEvent(i.id, `Office texted ${g.name} about: ${i.need.join(', ')}`);
+    db.prepare('INSERT INTO texts_sent (who_key, day, body) VALUES (?, ?, ?)').run(g.key, t, g.text);
+    const who = { nurse: 'nurse', firm: 'law firm', client: 'client' }[g.kind];
+    for (const i of g.items) logEvent(i.id, `Office texted the ${who} (${g.name}) about: ${i.need.join(', ')}`);
     return redirect(res, '/texts?msg=' + encodeURIComponent(`Marked as texted: ${g.name}`));
   }
   if (p === '/emails' && m === 'GET') return send(res, 200, FV.outboxPage(db.prepare('SELECT * FROM outbox ORDER BY id DESC LIMIT 300').all(), mailer.enabled()));
