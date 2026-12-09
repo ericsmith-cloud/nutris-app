@@ -934,7 +934,7 @@ body:not(.lp):not(.legal) { background: #DCECF8; } .jobpopbox { background: #DCE
 
 /* Dark mode for the rest of the Today page (same Dark / Light button). The sheet keeps its own colors. */
 html.pgdark body, html.pgdark body:not(.lp):not(.legal) { background: #0A1218; }
-html.pgdark main { --line: #2A3A48; --text: #E6EDF3; --muted: #9DB0BF; --bg: #1B2935; --navy: #F2F6F9; --bluebg: #1D3644; --teal: #5CC8F2; --okbg: #163A27; --ok: #86E3A6; --warnbg: #46330F; --warn: #FFCB7A; --badbg: #4A1F1C; --bad: #FFA198; --infobg: #1C2F52; --info: #A6C4FF; --newc: #8FD8F7; color: var(--text); }
+html.pgdark, html.pgdark main { --line: #2A3A48; --text: #E6EDF3; --muted: #9DB0BF; --bg: #1B2935; --navy: #F2F6F9; --bluebg: #1D3644; --teal: #5CC8F2; --okbg: #163A27; --ok: #86E3A6; --warnbg: #46330F; --warn: #FFCB7A; --badbg: #4A1F1C; --bad: #FFA198; --infobg: #1C2F52; --info: #A6C4FF; --newc: #8FD8F7; color: var(--text); }
 html.pgdark main h1 { color: #F2F6F9; } html.pgdark main .card p a, html.pgdark .lmore summary, html.pgdark .dlistwrap > summary { color: var(--teal); }
 html.pgdark main .card { background: #0F1921; border-color: #22313D; box-shadow: none; color: var(--text); }
 html.pgdark main .btn.ghost, html.pgdark main select, html.pgdark main input[type=date], html.pgdark main input[type=search], html.pgdark main input[type=text] { background: #18252F; color: #E6EDF3; border-color: #34475A; color-scheme: dark; }
@@ -973,3 +973,69 @@ html.pgdark .lrow:nth-of-type(odd) { background: #0F1921; } html.pgdark .lrow:nt
 
 .hsheet tbody tr.cx td.blank:not(.hrow), .hsheet tbody tr.cx td.hnurse.need:not(.hrow) { background: #241651; } .hsheet tbody tr.cx:nth-child(even) td.blank:not(.hrow), .hsheet tbody tr.cx:nth-child(even) td.hnurse.need:not(.hrow) { background: #3B2B78; }
 .hsheet tbody tr.off td:not(.hrow) { background: #FFB84D; } .hsheet tbody tr.off:nth-child(even) td:not(.hrow) { background: #FFC978; }
+
+/* Dark mode across every office page (chosen with the Dark / Light button on Today; remembered per computer). */
+html.pgdark { color-scheme: dark; } html.pgdark body { color: var(--text); }
+html.pgdark .top { background: #0F1921; border-bottom-color: var(--blue); } html.pgdark .brand img { background: #fff; border-radius: 9px; padding: 3px 8px; box-sizing: content-box; }
+html.pgdark .top nav a.on { background: #1D3644; color: #fff; } html.pgdark .top nav a.out { color: #9DB0BF; }
+html.pgdark .card { background: #111C25; }
+html.pgdark .row:hover { background: #111C25; }
+html.pgdark .btn.ghost { background: #111C25; }
+html.pgdark .tabs a { background: #111C25; }
+html.pgdark input { background: #111C25; }
+html.pgdark select { background: #111C25; }
+html.pgdark textarea { background: #111C25; }
+html.pgdark .docask input[type=file] { background: #111C25; }
+html.pgdark .sheetbar { background: #111C25; }
+html.pgdark .chip.muted { background: #18252F; }
+html.pgdark .dot.muted { background: #18252F; }
+html.pgdark .ncard:hover { background: #111C25; }
+html.pgdark .orderlist li { background: #111C25; }
+html.pgdark .note.theirs { background: #18252F; }
+html.pgdark .nrow:hover { background: #111C25; }
+html.pgdark .calview a.on { background: #111C25; }
+html.pgdark .drow { background: #111C25; }
+html.pgdark .dtag.na { background: #18252F; }
+html.pgdark .dleft { background: #111C25; }
+html.pgdark .dright { background: #111C25; }
+html.pgdark .dmain { background: #111C25; }
+html.pgdark .dhead { background: #18252F; }
+html.pgdark .dallday { background: #111C25; }
+html.pgdark .dcol.today { background: #111C25; }
+html.pgdark .dmw { background: #18252F; }
+html.pgdark .jobtools { background: #111C25; }
+html.pgdark .jobmain { background: #111C25; }
+html.pgdark .jtabs { background: #18252F; }
+html.pgdark .jtabs a.on { background: #111C25; }
+html.pgdark .fic { background: #18252F; }
+html.pgdark .invitems th { background: #18252F; }
+html.pgdark .itab { background: #111C25; }
+html.pgdark .sheet tfoot td { background: #18252F; }
+html.pgdark .dgrid.one .dhead { background: #111C25; }
+html.pgdark .hempty { background: #111C25; }
+html.pgdark .jobpopx { background: #111C25; }
+html.pgdark .jdrop { background: #18252F; }
+html.pgdark .twhelp code { background: #18252F; }
+html.pgdark .calgo input[type=date] { background: #111C25; }
+html.pgdark .hgo input[type=date] { background: #111C25; }
+html.pgdark .ldrop { background: #18252F; }
+html.pgdark .nsearch { background: #111C25; }
+html.pgdark .vdrop { background: #18252F; }
+html.pgdark .vcard { background: #111C25; }
+html.pgdark h1, html.pgdark h2, html.pgdark h3, html.pgdark legend, html.pgdark label, html.pgdark strong { color: inherit; } html.pgdark main h1, html.pgdark main h2 { color: #F2F6F9; }
+html.pgdark main, html.pgdark main p, html.pgdark main li, html.pgdark main td, html.pgdark main th, html.pgdark main label, html.pgdark main legend { color: var(--text); }
+html.pgdark input, html.pgdark select, html.pgdark textarea { color: #E6EDF3; border-color: #34475A; } html.pgdark ::placeholder { color: #7F92A1; }
+html.pgdark .card, html.pgdark .dleft, html.pgdark .dright, html.pgdark .dmain, html.pgdark .jobmain, html.pgdark .jobtools, html.pgdark .vcard { border-color: #22313D; box-shadow: none; }
+html.pgdark .sheet th { background: #16222C; color: #C9D6E0; border-color: #2A3A48; } html.pgdark .sheet td { border-color: #22313D; } html.pgdark .sheet tbody tr:nth-child(even) td { background: #15212B; } html.pgdark .sheet tbody tr:hover td { background: #1D3644; }
+html.pgdark .row { color: var(--text); border-color: #22313D; } html.pgdark .row:hover { background: #1D3644; }
+html.pgdark .btn.ghost { color: #E6EDF3; border-color: #34475A; } html.pgdark .btn.ghost:hover { background: #22313D; }
+html.pgdark .dx:not([style*="--bg"]):not(.none) { background: #EEF2F6; } html.pgdark .dbody { background: #111C25; } html.pgdark .dmain .dcol.today { background-color: #13262B; }
+html.pgdark .jdrop strong, html.pgdark .ldrop strong, html.pgdark .vdrop strong { color: #F2F6F9; } html.pgdark .jdrop, html.pgdark .ldrop, html.pgdark .vdrop { border-color: #4B6072; color: #9DB0BF; }
+html.pgdark .hourly .hsaved { color: #86E3A6; } html.pgdark .hsheet .hrow, html.pgdark .hsheet th.hrow { background: #1B2935; color: #9DB0BF; border-color: #34475A; } html.pgdark .hsheet .hrow a { color: #7CC4F2; }
+html.pgdark .flash { background: var(--okbg); color: var(--ok); } html.pgdark .flash.bad { background: var(--badbg); color: var(--bad); }
+html.pgdark .foot { border-color: #22313D; } html.pgdark details > summary { color: inherit; }
+html.pgdark .vmeta h3 { color: #F2F6F9; } html.pgdark .mailbody, html.pgdark pre { background: #18252F; color: #E6EDF3; }
+html.pgdark .btn:not(.ghost):not(.ubtn) { background: #00AFEF; color: #04222F; } html.pgdark .btn:not(.ghost):not(.ubtn):hover { background: #33C0F3; }
+html.pgdark .hw-open { background: #00AFEF; color: #04222F; } html.pgdark .hw-open span { background: #04222F; color: #fff; }
+html.pgdark .jobhead { background: linear-gradient(120deg, #0B1720, #12324A); } html.pgdark .jobhead h1, html.pgdark main .jobhead h1 { color: #fff; } html.pgdark .jobchips .btn.ghost { background: rgba(255,255,255,.1); color: #fff; border-color: rgba(255,255,255,.3); }
+html.pgdark .jobpopbox { background: #0A1218; } html.pgdark .jobpopx { color: #E6EDF3; }
