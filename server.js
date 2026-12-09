@@ -292,7 +292,6 @@ function cleanNurse(f) {
     email: EMAIL_RE.test((f.email || '').trim()) ? f.email.trim().toLowerCase() : null,
     state: STATES.includes(f.state) ? f.state : null,
     city: f.city?.trim() || null,
-    zip: String(f.zip || '').replace(/[^0-9A-Za-z -]/g, '').trim().slice(0, 10) || null,
     priority: int(f.priority, 99),
     weekly_promise: int(f.weekly_promise, 0),
     radius_miles: int(f.radius_miles, null),
