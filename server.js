@@ -840,9 +840,18 @@ async function handle(req, res) {
     }
     db.prepare(`UPDATE bookings SET ${field} = ? WHERE id = ?`).run(value, id);
     logChanges(id, b, { [field]: value }, ' on the Hourly sheet');
+    // A highlight flags a cell that needs attention. Once its value is fixed or filled in, the flag comes off by itself.
+    let cleared = false;
+    if (String(b[field] ?? '') !== String(value ?? '')) {
+      let colors = {}; try { colors = JSON.parse(b.cell_colors || '{}'); } catch (e) { colors = {}; }
+      if (colors[field]) { delete colors[field]; db.prepare('UPDATE bookings SET cell_colors = ? WHERE id = ?').run(JSON.stringify(colors), id); cleared = true; }
+    }
     // Other open sheets get just this cell; a new exam date moves the row, so that one refreshes the page instead.
-    if (field !== 'dme_date') { res.liveDone = true; live.emit({ t: 'cell', b: id, f: field, v: shown || '' }); }
-    return json({ ok: true, shown: shown || '', reload });
+    if (field !== 'dme_date') {
+      res.liveDone = true; live.emit({ t: 'cell', b: id, f: field, v: shown || '' });
+      if (cleared) live.emit({ t: 'cell', b: id, f: field, color: '' });
+    }
+    return json({ ok: true, shown: shown || '', reload, cleared });
   }
   // ---------- booking page: team notes, billing, invoice, files ----------
   if ((mm = p.match(/^\/bookings\/(\d+)\/(activity|billing|invoice|invoice-email|paid|files\.zip)$/))) {
