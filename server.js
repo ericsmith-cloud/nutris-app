@@ -654,7 +654,7 @@ async function handle(req, res) {
     };
     // Month calendar: ?m=YYYY-MM, optional nurse and state filters.
     // Calendar: v = month | week | day, d = the date in view (old ?m=YYYY-MM links still work).
-    const view = ['month', 'week', 'day'].includes(url.searchParams.get('v')) ? url.searchParams.get('v') : 'month';
+    const view = ['month', 'week', 'day'].includes(url.searchParams.get('v')) ? url.searchParams.get('v') : url.searchParams.get('m') ? 'month' : 'day';
     const qd = url.searchParams.get('d') || '';
     const qm = url.searchParams.get('m') || '';
     const calDate = /^\d{4}-\d{2}-\d{2}$/.test(qd) ? qd : /^\d{4}-\d{2}$/.test(qm) ? `${qm}-01` : t;
