@@ -1148,7 +1148,8 @@ async function handle(req, res) {
     const jobs = db.prepare(`${BOOKING_SELECT} WHERE b.nurse_id IS NULL AND b.cancelled = 0 AND b.dme_date >= ? ORDER BY b.dme_date, b.dme_time LIMIT 300`).all(today());
     const nq = url.searchParams.get('n');
     const shown = nq ? new Set(nq === 'none' ? [] : nq.split(',').map(Number).filter((x) => !Number.isNaN(x))) : null;
-    return send(res, 200, require('./lib/dispatch').dispatchPage({ view, date, rows, nurses, jobs, shown }));
+    const away = view === 'day' ? db.prepare('SELECT o.*, n.name FROM time_off o JOIN nurses n ON n.id = o.nurse_id WHERE o.start_date <= ? AND o.end_date >= ? ORDER BY n.name').all(date, date) : [];
+    return send(res, 200, require('./lib/dispatch').dispatchPage({ view, date, rows, nurses, jobs, shown, away }));
   }
   // Shows a sample of one automatic email (made-up people) exactly as the recipient sees it.
   if (p === '/automations/preview' && m === 'GET') {

@@ -873,3 +873,5 @@ body.dragging::after { content: 'Drop to upload'; position: fixed; inset: 10px; 
 .hgo { display:flex; align-items:center; gap: 6px; flex-wrap: wrap; } .hgo form { margin: 0; } .hgo label { display:flex; flex-direction: row; align-items:center; gap: 6px; margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; } .hgo input[type=date] { font: inherit; font-weight: 500; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; width: auto; }
 
 .dx .dxp { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .dx .dxf { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .dgrid.one .dx .dxp { font-size: 15px; line-height: 1.15; } .dgrid.one .dx .dxf { font-size: 13px; } .dx.cx .dxp { text-decoration: line-through; }
+
+.dsheet { margin-top: 16px; }
