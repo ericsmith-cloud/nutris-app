@@ -13,7 +13,7 @@ const live = require('./lib/live');
 const backup = require('./lib/backup');
 const auto = require('./lib/auto');
 const testdata = require('./lib/testdata');
-const { STATES, DOC_STATUSES, MISSING, prettyTime, prettyDate, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
+const { STATES, DOC_STATUSES, MISSING, prettyTime, prettyDate, prettyStamp, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
 const { readRaw, parseMultipart } = require('./lib/multipart');
 const { readNurses, readFirms, readBookings } = require('./lib/importer');
 
@@ -52,6 +52,32 @@ const FIRM_DOC_KINDS = ['demand', 'response', 'other'];
 
 // Build and save a booking from a firm's form (public link or firm account). Returns { error } or { id, b }.
 // Job Notes: the app records what happens to a booking (nurse assigned, details changed, files removed, paid...).
+function nurseTextGroups(t) {
+  const rows = db.prepare(`SELECT b.id, b.client_name, b.dme_date, b.dme_time, b.client_called, b.report_received, n.id AS nid, n.name AS nname, n.phone AS nphone,
+    (SELECT COUNT(*) FROM documents d WHERE d.booking_id = b.id AND d.kind = 'summary') AS has_summary,
+    (SELECT COUNT(*) FROM documents d WHERE d.booking_id = b.id AND d.kind = 'audio') AS has_audio
+    FROM bookings b JOIN nurses n ON n.id = b.nurse_id WHERE b.cancelled = 0 AND b.dme_date BETWEEN ? AND ? ORDER BY n.name, b.dme_date, b.dme_time`).all(addDays(t, -30), addDays(t, 3));
+  const sent = new Map(db.prepare('SELECT nurse_id, MAX(created_at) AS at FROM nurse_texts WHERE day = ? GROUP BY nurse_id').all(t).map((r) => [r.nurse_id, r.at]));
+  const by = new Map();
+  for (const b of rows) {
+    const need = [];
+    const before = b.dme_date >= t;
+    if (before) { if (!b.client_called) need.push('prep call with the client'); }
+    else if (!b.report_received) { if (!b.has_summary) need.push('nurse summary'); if (!b.has_audio) need.push('exam audio'); }
+    if (!need.length) continue;
+    if (!by.has(b.nid)) by.set(b.nid, { id: b.nid, name: b.nname, phone: b.nphone, e164: mailer.e164(b.nphone) || '', items: [] });
+    by.get(b.nid).items.push({ id: b.id, client: b.client_name || 'Client', date: b.dme_date, time: b.dme_time, when: before ? 'before' : 'after', need });
+  }
+  const groups = [...by.values()];
+  for (const g of groups) {
+    const first = String(g.name || '').split(' ')[0] || 'there';
+    const lines = g.items.map((i) => `- ${i.client}, ${prettyDate(i.date)}${i.when === 'before' && i.time ? ' at ' + prettyTime(i.time) : ''}: ${i.need.join(' and ')}`);
+    g.text = `Hi ${first}, this is Nutris. We still need:\n${lines.join('\n')}\nPlease update it in the Nutris app when you can. Thank you!`;
+    g.textedAt = sent.has(g.id) ? prettyStamp(sent.get(g.id)).split(', ').pop() : '';
+  }
+  return groups;
+}
+
 function logEvent(bookingId, text) {
   try { db.prepare("INSERT INTO booking_activity (booking_id, body, kind) VALUES (?, ?, 'event')").run(bookingId, String(text).slice(0, 1000)); } catch (e) { /* never block the action */ }
 }
@@ -1395,6 +1421,15 @@ async function handle(req, res) {
     }
     const recent = db.prepare("SELECT * FROM outbox WHERE kind = 'auto' ORDER BY id DESC LIMIT 100").all();
     return send(res, 200, FV.automationsPage(auto.getSettings(), auto.RULES, recent, mailer.enabled(), msg, { textOn: mailer.textEnabled(), hook: `${appUrl(req)}/twilio/inbound` }));
+  }
+  // Nurse texts sent from the office's own phone: who still owes what, before or after the exam.
+  if (p === '/texts' && m === 'GET') return send(res, 200, FV.nurseTextsPage(nurseTextGroups(t), msg));
+  if ((mm = p.match(/^\/texts\/(\d+)\/done$/)) && m === 'POST') {
+    const g = nurseTextGroups(t).find((x) => x.id === Number(mm[1]));
+    if (!g) return redirect(res, '/texts');
+    db.prepare('INSERT INTO nurse_texts (nurse_id, day, body) VALUES (?, ?, ?)').run(g.id, t, g.text);
+    for (const i of g.items) logEvent(i.id, `Office texted ${g.name} about: ${i.need.join(', ')}`);
+    return redirect(res, '/texts?msg=' + encodeURIComponent(`Marked as texted: ${g.name}`));
   }
   if (p === '/emails' && m === 'GET') return send(res, 200, FV.outboxPage(db.prepare('SELECT * FROM outbox ORDER BY id DESC LIMIT 300').all(), mailer.enabled()));
   if ((mm = p.match(/^\/accounts\/(firm|nurse)\/(\d+)$/)) && m === 'POST') {
