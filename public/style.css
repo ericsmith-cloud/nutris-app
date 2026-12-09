@@ -934,7 +934,7 @@ body:not(.lp):not(.legal) { background: #DCECF8; } .jobpopbox { background: #DCE
 
 /* Dark mode for the rest of the Today page (same Dark / Light button). The sheet keeps its own colors. */
 html.pgdark body, html.pgdark body:not(.lp):not(.legal) { background: #0A1218; }
-html.pgdark, html.pgdark main { --line: #2A3A48; --text: #E6EDF3; --muted: #9DB0BF; --bg: #1B2935; --navy: #F2F6F9; --bluebg: #1D3644; --teal: #5CC8F2; --okbg: #163A27; --ok: #86E3A6; --warnbg: #46330F; --warn: #FFCB7A; --badbg: #4A1F1C; --bad: #FFA198; --infobg: #1C2F52; --info: #A6C4FF; --newc: #8FD8F7; color: var(--text); }
+html.pgdark, html.pgdark main { --line: #2A3A48; --text: #E6EDF3; --muted: #B4C4D1; --bg: #1B2935; --navy: #F2F6F9; --bluebg: #1D3644; --teal: #5CC8F2; --okbg: #163A27; --ok: #86E3A6; --warnbg: #46330F; --warn: #FFCB7A; --badbg: #4A1F1C; --bad: #FFA198; --infobg: #1C2F52; --info: #A6C4FF; --newc: #8FD8F7; color: var(--text); }
 html.pgdark main h1 { color: #F2F6F9; } html.pgdark main .card p a, html.pgdark .lmore summary, html.pgdark .dlistwrap > summary { color: var(--teal); }
 html.pgdark main .card { background: #0F1921; border-color: #22313D; box-shadow: none; color: var(--text); }
 html.pgdark main .btn.ghost, html.pgdark main select, html.pgdark main input[type=date], html.pgdark main input[type=search], html.pgdark main input[type=text] { background: #18252F; color: #E6EDF3; border-color: #34475A; color-scheme: dark; }
@@ -1061,3 +1061,19 @@ html.pgdark .hsheet .hempty, html.pgdark main .hsheet .hempty { color: #9DB0BF; 
 .hkey .k-y { background: #FFE94D; } .hkey .k-g { background: #86DE7F; } .hkey .k-p { background: #C9A9F2; } .hkey .k-b { background: #7DBDF5; }
 
 .hsheet td.hl-purple, .hsw.hl-purple { background: #241651 !important; } .hsheet td.hl-purple, .hsheet td.hl-purple a { color: #fff !important; }
+
+/* Dark mode readability pass: buttons and tags that used the dark navy as their background, and job colors that must not change. */
+html.pgdark .rbtn { background: #00AFEF; color: #04222F; } html.pgdark .rsend[open] .rbtn { background: #7FD6F7; color: #04222F; } html.pgdark .rsend { border-color: #34475A; }
+html.pgdark .minig a.sel { background: #00AFEF; color: #04222F; } html.pgdark .minig a.t { color: #7FD6F7; }
+html.pgdark .jdel { color: #FFA198 !important; } html.pgdark .jdel:hover { background: #4A1F1C !important; }
+html.pgdark .dmd.other { background: #0B141B; } html.pgdark .dmd.other .dmn { color: #6F8292; } html.pgdark .dmd.today { background: #13262B; }
+html.pgdark .pill, html.pgdark .chip { color: #E6EDF3; } html.pgdark .pill.muted { color: #C2D0DB; } html.pgdark .pill.ok, html.pgdark .chip.ok { color: var(--ok); } html.pgdark .pill.warn, html.pgdark .chip.warn { color: var(--warn); } html.pgdark .pill.bad, html.pgdark .chip.bad { color: var(--bad); } html.pgdark .pill.info, html.pgdark .chip.info { color: var(--info); }
+html.pgdark .chip.urgent { color: #fff; } html.pgdark .chip.important { color: #201700; } html.pgdark .chip.soon { color: #C9F2D6; } html.pgdark .chip.muted { color: #C2D0DB; }
+html.pgdark .wnone, html.pgdark .calcard.dark .wnone { color: #8395A4; }
+html.pgdark .wev.ok, html.pgdark .cev.ok { background: #E6F4EA; color: #137333; } html.pgdark .wev.info, html.pgdark .cev.info { background: #E8F0FE; color: #1A56C4; border-left-color: #1A56C4; }
+html.pgdark .wev .wn.none { color: #A50E0E; } html.pgdark .wev.ok .wn.none, html.pgdark .wev.info .wn.none { color: #A50E0E; }
+html.pgdark .aswitch input:checked + .aslider { background: #00AFEF; }
+/* The help chat keeps its normal light look in dark mode. */
+html.pgdark .hw { --navy: #0B1720; --teal: #0086B8; --text: #16212B; --muted: #667480; --line: #E3E8ED; --bg: #F5F7F9; --bluebg: #E5F6FD; color: #16212B; color-scheme: light; }
+html.pgdark .hw input, html.pgdark .hw textarea { background: #fff; color: #16212B; border-color: #E3E8ED; } html.pgdark .hw-open { background: #00AFEF; color: #04222F; }
+html.pgdark .jsave { background: linear-gradient(transparent, #111C25 35%); }
