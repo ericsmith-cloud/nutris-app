@@ -12,6 +12,7 @@ const mailer = require('./lib/mailer');
 const live = require('./lib/live');
 const backup = require('./lib/backup');
 const auto = require('./lib/auto');
+const testdata = require('./lib/testdata');
 const { STATES, DOC_STATUSES, MISSING, prettyTime, prettyDate, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
 const { readRaw, parseMultipart } = require('./lib/multipart');
 const { readNurses, readFirms, readBookings } = require('./lib/importer');
@@ -1292,6 +1293,23 @@ async function handle(req, res) {
     const shown = nq ? new Set(nq === 'none' ? [] : nq.split(',').map(Number).filter((x) => !Number.isNaN(x))) : null;
     const away = view === 'day' ? db.prepare('SELECT o.*, n.name FROM time_off o JOIN nurses n ON n.id = o.nurse_id WHERE o.start_date <= ? AND o.end_date >= ? ORDER BY n.name').all(date, date) : [];
     return send(res, 200, require('./lib/dispatch').dispatchPage({ view, date, rows, nurses, jobs, shown, away }));
+  }
+  // ---------- test copy only: made-up data and the automatic rehearsal ----------
+  if (testdata.ON && p.startsWith('/test')) {
+    testdata.register({ insertBooking, saveDoc, hashPassword, makeSession, logEvent, PORT });
+    if (p === '/test' && m === 'GET') return send(res, 200, V.testPage(testdata.counts(), testdata.testPassword(), msg));
+    if (p === '/test/generate' && m === 'POST') {
+      const f = await readBody(req);
+      const n = (v, d, max) => Math.max(0, Math.min(max, Number.parseInt(v, 10) || d));
+      const made = testdata.generate({ firms: n(f.firms, 20, 200), nurses: n(f.nurses, 60, 1000), bookings: n(f.bookings, 300, 5000) });
+      return redirect(res, `/test?msg=${encodeURIComponent(`Added ${made.bookings} bookings, ${made.nurses} nurses, ${made.firms} law firms and ${made.documents} documents (fake letters, summaries and audio).`)}`);
+    }
+    if (p === '/test/wipe' && m === 'POST') { testdata.wipe(); return redirect(res, `/test?msg=${encodeURIComponent('Everything was erased. The test copy is empty again.')}`); }
+    if (p === '/test/rehearse' && m === 'POST') {
+      const t0 = Date.now();
+      let steps; try { steps = await testdata.rehearse(); } catch (e) { steps = [{ who: 'Rehearsal', label: 'The rehearsal stopped with an error', ok: false, status: '', ms: 0, note: e.message }]; }
+      return send(res, 200, V.testPage(testdata.counts(), testdata.testPassword(), '', { steps, took: Date.now() - t0 }));
+    }
   }
   // ---------- backups (office) ----------
   if (p === '/backup' && m === 'GET') {
