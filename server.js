@@ -855,6 +855,7 @@ async function handle(req, res) {
   V.setUnread(db.prepare("SELECT COUNT(*) c FROM exam_notes WHERE author IN ('nurse', 'firm') AND read_at IS NULL").get().c);
   V.setAppUrl(appUrl(req));
   V.setXero(xero.connected());
+  V.setDoctors(db.doctorNames);
 
   if (p === '/live'
  && m === 'GET') return live.stream(req, res);
@@ -1071,6 +1072,7 @@ async function handle(req, res) {
     db.exec('BEGIN');
     try {
       for (const t of ['documents', 'deleted_documents', 'exam_notes', 'booking_activity', 'invoice_items', 'auto_log', 'outbox']) db.prepare(`DELETE FROM ${t} WHERE booking_id = ?`).run(id);
+      db.learnDoctors(); // keep this job's doctor in the suggestions even after the job is gone
       db.prepare('DELETE FROM bookings WHERE id = ?').run(id);
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -1844,6 +1846,7 @@ async function handle(req, res) {
 backup.start();
 xero.register({ logEvent, feeNumber: V.feeNumber });
 xero.start();
+db.learnDoctors();
 auto.start(process.env.APP_URL || 'https://nutris-app.onrender.com');
 // After any change is saved (by the office, a nurse, a law firm or the public booking form), tell every open office page.
 const LIVE_SKIP = /^\/(login|logout|live|help\/ask|twilio\/inbound|nurse\/login|nurse\/password|firm\/login|firm\/password|automations\/test-text)$/;
