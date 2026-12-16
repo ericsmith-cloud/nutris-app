@@ -62,3 +62,14 @@
   function all() { [].forEach.call(document.querySelectorAll('form input[name="address"]'), setup); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', all); else all();
 })();
+// Phones and tablets: slide the top menu so the page you are on is in view.
+(function () {
+  function show() {
+    var on = document.querySelector('.top nav a.on'); var nav = on && on.parentNode;
+    if (!nav || nav.scrollWidth <= nav.clientWidth) return;
+    var a = on.getBoundingClientRect(), n = nav.getBoundingClientRect();
+    nav.scrollLeft += (a.left - n.left) - (n.width - a.width) / 2;
+  }
+  window.addEventListener('load', show);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show); else show();
+})();

@@ -1180,3 +1180,75 @@ html.pgdark .xerr{color:#ff9a8f}
 html.pgdark .addrbox,html.pgdark .addropt{background:#1b1740;color:#f2f0ff;border-color:#4a3f8a}
 html.pgdark .addropt:hover,html.pgdark .addropt.on{background:#2c2466}
 html.pgdark .addropt span{color:#b9b3e6}
+
+/* ===================================================================================
+   Phones and tablets (touch screens). Computers are not affected by anything below.
+   Same pages, same buttons, same order: just tighter so more fits on the screen.
+   =================================================================================== */
+@media (pointer: coarse) and (max-width: 1100px) {
+  /* Header: one slim row. Swipe the menu sideways for the rest; + Job stays in reach. */
+  .top { padding: 6px 10px; gap: 8px; flex-wrap: nowrap; }
+  .brand img, html.pgdark .brand img { height: 30px; }
+  .santahat { width: 22px; left: -7px; top: -9px; }
+  .top nav { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; gap: 2px; }
+  .top nav::-webkit-scrollbar { display: none; }
+  .top nav a { flex: none; white-space: nowrap; padding: 9px 11px; font-size: 15px; }
+  .top nav a.btn { position: sticky; right: 0; box-shadow: -10px 0 12px 2px #fff; }
+  html.pgdark .top nav a.btn { box-shadow: -10px 0 12px 2px #0F1921; }
+  .top nav .livedot { flex: none; }
+  /* Typing in a box must not make the iPhone zoom in */
+  input:not([type=checkbox]):not([type=radio]), select, textarea { font-size: 16px !important; }
+  /* Easier to tap */
+  .btn, .btn.small { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
+  .top nav a.btn { min-height: 0; }
+  main, main.wide { padding: 10px; }
+  .hw { right: 8px; bottom: 8px; } .hw-open { padding: 8px; font-size: 0; gap: 0; } .hw-open span { font-size: 16px; width: 30px; height: 30px; }
+  .foot { font-size: 12px; padding: 10px; }
+  .jobgrid { grid-template-columns: 1fr; }
+  .jpanel .form { grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr)); }
+}
+
+/* Phones only */
+@media (pointer: coarse) and (max-width: 700px) {
+  h1 { font-size: 22px; } .head { gap: 8px; margin-bottom: 8px; }
+  .card { padding: 12px; border-radius: 12px; margin-bottom: 10px; }
+  /* Job page */
+  .jobhead { padding: 12px 14px; } .jobhead h1 { font-size: 21px; }
+  .jobtools { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 6px; }
+  .jobtools form { display: block; } .jtoolgap { display: none; }
+  .jtool { min-width: 0; width: 100%; padding: 8px 2px; font-size: 11.5px; line-height: 1.2; text-align: center; }
+  .jtool svg { width: 23px; height: 23px; }
+  .jtabs a { padding: 10px 12px; }
+  .jpanel { padding: 12px; } .jpanel .form { grid-template-columns: 1fr; }
+  /* Forms: one column, with the short boxes side by side */
+  .form fieldset { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .form fieldset > * { grid-column: 1 / -1; min-width: 0; }
+  .form fieldset > label:has(> input[type=date]), .form fieldset > label:has(> input[type=time]),
+  .form fieldset > label:has(> input[name=city]), .form fieldset > label:has(> select[name=state]) { grid-column: auto; }
+  .form input, .form select, .form textarea { width: 100%; min-width: 0; box-sizing: border-box; }
+  /* Calendar */
+  .calcard { padding: 10px; } .calhead { gap: 8px; } .calhead h2 { font-size: 17px; }
+  .calfilter { margin-left: 0; width: 100%; } .calfilter select { flex: 1; min-width: 0; }
+  .dsum { gap: 6px; } .dsum div { padding: 8px 10px; }
+  .dgrid .dhead, .dgrid.one .dhead { font-size: 15px; padding: 8px 10px; }
+  /* Lists and tables scroll sideways inside their card instead of squeezing */
+  .sheetscroll { -webkit-overflow-scrolling: touch; }
+  .itabs { grid-template-columns: 1fr 1fr; gap: 6px; }
+  .ntxbtns .btn, .xacts .btn { flex: 1 1 auto; }
+  .msearch { font-size: 16px; }
+}
+@media (pointer: coarse) and (max-width: 1100px) {
+  .jobgrid { grid-template-columns: minmax(0, 1fr); } .jobmain, .jobside { min-width: 0; }
+}
+@media (pointer: coarse) and (max-width: 700px) {
+  .jpanel .form { grid-template-columns: minmax(0, 1fr); } .jpanel .form > * { min-width: 0; }
+  .form fieldset { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .form input[type=date], .form input[type=time] { min-width: 0; max-width: 100%; -webkit-appearance: none; appearance: none; min-height: 44px; }
+  .jobtools { grid-template-columns: repeat(3, 1fr); }
+  .jtool { font-size: 12.5px; padding: 10px 2px; }
+  /* Calendar: smaller day title and one-line counters, so the day itself starts higher up */
+  .dgrid.one .dday { padding: 8px 10px; text-align: left; } .dgrid.one .dday b, .dgrid.one .dday, .dgrid.one .dday * { font-size: 15px !important; line-height: 1.3; }
+  .dsum div { flex-direction: row; align-items: baseline; gap: 6px; padding: 7px 9px; } .dsum b { font-size: 18px; } .dsum span { font-size: 12.5px; }
+  .calnav .btn { min-width: 40px; }
+}
+@media (pointer: coarse) and (max-width: 700px) { .dbig { font-size: 15px; } .dbig small { font-size: 12px; } }
