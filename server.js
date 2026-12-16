@@ -301,7 +301,7 @@ const CSS = fs.readFileSync(path.join(__dirname, 'public', 'style.css'));
 // Public files: logo, home-screen icons, app manifest.
 const STATIC = {};
 for (const [file, type] of [['logo.png', 'image/png'], ['apple-touch-icon.png', 'image/png'], ['icon-192.png', 'image/png'], ['icon-512.png', 'image/png'],
-  ['icon-maskable-512.png', 'image/png'], ['favicon-32.png', 'image/png'], ['favicon-96.png', 'image/png'], ['manifest.webmanifest', 'application/manifest+json'], ['grid.js', 'text/javascript; charset=utf-8'], ['addr.js', 'text/javascript; charset=utf-8']]) {
+  ['icon-maskable-512.png', 'image/png'], ['favicon-32.png', 'image/png'], ['favicon-96.png', 'image/png'], ['manifest.webmanifest', 'application/manifest+json'], ['grid.js', 'text/javascript; charset=utf-8'], ['addr.js', 'text/javascript; charset=utf-8'], ['learn.js', 'text/javascript; charset=utf-8']]) {
   STATIC['/' + file] = { body: fs.readFileSync(path.join(__dirname, 'public', file)), type };
 }
 STATIC['/favicon.ico'] = STATIC['/favicon-32.png'];
@@ -886,6 +886,7 @@ async function handle(req, res) {
   V.setAppUrl(appUrl(req));
   V.setXero(xero.connected());
   V.setDoctors(db.doctorNames);
+  V.setLists(db.formLists);
 
   if (p === '/live'
  && m === 'GET') return live.stream(req, res);
@@ -1102,7 +1103,7 @@ async function handle(req, res) {
     db.exec('BEGIN');
     try {
       for (const t of ['documents', 'deleted_documents', 'exam_notes', 'booking_activity', 'invoice_items', 'auto_log', 'outbox']) db.prepare(`DELETE FROM ${t} WHERE booking_id = ?`).run(id);
-      addr.learn();
+      addr.learn(); db.learnPeople();
       db.learnDoctors(); // keep this job's doctor in the suggestions even after the job is gone
       db.prepare('DELETE FROM bookings WHERE id = ?').run(id);
       db.exec('COMMIT');
@@ -1878,6 +1879,7 @@ backup.start();
 xero.register({ logEvent, feeNumber: V.feeNumber });
 xero.start();
 db.learnDoctors();
+db.learnPeople();
 addr.learn();
 auto.start(process.env.APP_URL || 'https://nutris-app.onrender.com');
 // After any change is saved (by the office, a nurse, a law firm or the public booking form), tell every open office page.
