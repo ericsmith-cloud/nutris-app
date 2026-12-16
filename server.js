@@ -12,6 +12,7 @@ const mailer = require('./lib/mailer');
 const live = require('./lib/live');
 const backup = require('./lib/backup');
 const xero = require('./lib/xero');
+const addr = require('./lib/addr');
 const auto = require('./lib/auto');
 const testdata = require('./lib/testdata');
 const { STATES, DOC_STATUSES, MISSING, prettyTime, prettyDate, prettyStamp, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
@@ -271,6 +272,16 @@ function accountsHtml(back = 'firms') {
   return FV.accountsCard(firmUsers, firms, nurseSignups, nurses).replace(/<\/form>/g, `<input type="hidden" name="back" value="${back}"></form>`);
 }
 
+// Limit on address look-ups from people who are not signed in (120 an hour per connection).
+const addrHits = new Map();
+function addrTooMany(ip) {
+  const now = Date.now();
+  const list = (addrHits.get(ip) || []).filter((t) => now - t < 3600000);
+  list.push(now); addrHits.set(ip, list);
+  if (addrHits.size > 5000) addrHits.clear();
+  return list.length > 120;
+}
+
 // Simple limit on public form submissions per address.
 const hits = new Map();
 function tooMany(ip) {
@@ -290,7 +301,7 @@ const CSS = fs.readFileSync(path.join(__dirname, 'public', 'style.css'));
 // Public files: logo, home-screen icons, app manifest.
 const STATIC = {};
 for (const [file, type] of [['logo.png', 'image/png'], ['apple-touch-icon.png', 'image/png'], ['icon-192.png', 'image/png'], ['icon-512.png', 'image/png'],
-  ['icon-maskable-512.png', 'image/png'], ['favicon-32.png', 'image/png'], ['favicon-96.png', 'image/png'], ['manifest.webmanifest', 'application/manifest+json'], ['grid.js', 'text/javascript; charset=utf-8']]) {
+  ['icon-maskable-512.png', 'image/png'], ['favicon-32.png', 'image/png'], ['favicon-96.png', 'image/png'], ['manifest.webmanifest', 'application/manifest+json'], ['grid.js', 'text/javascript; charset=utf-8'], ['addr.js', 'text/javascript; charset=utf-8']]) {
   STATIC['/' + file] = { body: fs.readFileSync(path.join(__dirname, 'public', file)), type };
 }
 STATIC['/favicon.ico'] = STATIC['/favicon-32.png'];
@@ -475,6 +486,25 @@ async function handle(req, res) {
   if (p === '/style.css') { res.writeHead(200, { 'Content-Type': 'text/css', 'Cache-Control': 'public, max-age=3600' }); return res.end(CSS); }
   if (STATIC[p]) { res.writeHead(200, { 'Content-Type': STATIC[p].type, 'Cache-Control': 'public, max-age=86400' }); return res.end(STATIC[p].body); }
   if (p === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
+
+  // Smart address box. Past job addresses are for the office only; Google's address search is for everyone filling in a form.
+  if ((p === '/addr/suggest' || p === '/addr/place') && m === 'GET') {
+    const out = (o) => { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(o)); };
+    const sess0 = readSession(parseCookies(req).ns);
+    const office = !!(sess0 && sess0.role === 's');
+    const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    if (!sess0 && addrTooMany(ip)) return out({ items: [] });
+    const tok = /^[a-f0-9]{32}$/.test(url.searchParams.get('s') || '') ? url.searchParams.get('s') : '';
+    try {
+      if (p === '/addr/place') return out((await addr.place(url.searchParams.get('id'), tok)) || {});
+      const q = String(url.searchParams.get('q') || '').slice(0, 200);
+      const mine = office ? addr.past(q) : [];
+      let g = [];
+      try { g = await addr.google(q, tok); } catch (e) { console.error('Address search:', e.message); }
+      const seen = new Set(mine.map((x) => x.main.toLowerCase().replace(/[^a-z0-9]/g, '')));
+      return out({ items: [...mine, ...g.filter((x) => !seen.has(x.main.toLowerCase().replace(/[^a-z0-9]/g, '')))].slice(0, 8), google: addr.googleOn() });
+    } catch (e) { console.error('Address box:', e.message); return out({ items: [] }); }
+  }
 
   if (p === '/login' && m === 'GET') return send(res, 200, V.loginPage(PASSWORD ? '' : 'APP_PASSWORD is not set on the server.'));
   if (p === '/login' && m === 'POST') {
@@ -1072,6 +1102,7 @@ async function handle(req, res) {
     db.exec('BEGIN');
     try {
       for (const t of ['documents', 'deleted_documents', 'exam_notes', 'booking_activity', 'invoice_items', 'auto_log', 'outbox']) db.prepare(`DELETE FROM ${t} WHERE booking_id = ?`).run(id);
+      addr.learn();
       db.learnDoctors(); // keep this job's doctor in the suggestions even after the job is gone
       db.prepare('DELETE FROM bookings WHERE id = ?').run(id);
       db.exec('COMMIT');
@@ -1847,6 +1878,7 @@ backup.start();
 xero.register({ logEvent, feeNumber: V.feeNumber });
 xero.start();
 db.learnDoctors();
+addr.learn();
 auto.start(process.env.APP_URL || 'https://nutris-app.onrender.com');
 // After any change is saved (by the office, a nurse, a law firm or the public booking form), tell every open office page.
 const LIVE_SKIP = /^\/(login|logout|live|help\/ask|twilio\/inbound|nurse\/login|nurse\/password|firm\/login|firm\/password|automations\/test-text)$/;

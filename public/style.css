@@ -1165,3 +1165,18 @@ html.pgdark .mthread.unread{border-color:#ff6b9a}
 .xerobtn{border-color:#13B5EA!important}
 html.pgdark .xcopy,html.pgdark .xset select,html.pgdark .xset input[type=number]{background:#1b1740;color:#f2f0ff;border-color:#4a3f8a}
 html.pgdark .xerr{color:#ff9a8f}
+
+/* Smart address box */
+.addrwrap{position:relative}
+.addrbox{position:absolute;left:0;right:0;top:100%;z-index:60;margin-top:4px;background:#fff;border:1px solid #9cc7ee;border-radius:10px;box-shadow:0 10px 30px rgba(8,20,50,.22);overflow:hidden;text-align:left}
+.addrbox.busy{opacity:.6}
+.addropt{display:block;width:100%;text-align:left;background:#fff;border:0;border-bottom:1px solid #e6eef6;padding:9px 12px;cursor:pointer;font:inherit;color:#12203a;line-height:1.35}
+.addropt:last-child{border-bottom:0}
+.addropt:hover,.addropt.on{background:#E3F2FD}
+.addropt strong{display:block;font-weight:700}
+.addropt span{font-size:13px;color:#51627a}
+.addropt em{font-style:normal;font-size:11px;font-weight:700;color:#0b6aa8;background:#d6ecfb;border-radius:6px;padding:1px 6px;margin-left:8px}
+.addrok{outline:2px solid #35C22B!important;transition:outline .2s}
+html.pgdark .addrbox,html.pgdark .addropt{background:#1b1740;color:#f2f0ff;border-color:#4a3f8a}
+html.pgdark .addropt:hover,html.pgdark .addropt.on{background:#2c2466}
+html.pgdark .addropt span{color:#b9b3e6}
