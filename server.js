@@ -255,6 +255,10 @@ function sendRequestEmail(req, id, b) {
   const row = db.prepare('SELECT upload_token FROM bookings WHERE id = ?').get(id);
   const mail = FV.requestEmail({ ...b, upload_token: row && row.upload_token }, appUrl(req));
   mailer.queueEmail({ to: b.requested_email, subject: mail.subject, text: mail.text, kind: 'request-received', bookingId: id });
+  // Tell the office inbox too, so a new request is seen in email as well as in the app.
+  const where = [b.address, b.city, [b.state, b.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  mailer.queueEmail({ to: V.OFFICE_EMAIL, kind: 'new-request', bookingId: id, recipient: 'office', subject: `New DME request: ${b.client_name}, ${prettyDate(b.dme_date)} (${b.law_firm || 'law firm'})`,
+    text: `A new request came in through the Nutris app.\n\nJob: #${id}\nLaw firm: ${b.law_firm || ''}\nRequested by: ${b.requested_by || ''}\nEmail: ${b.requested_email || ''}${b.requested_phone ? `\nPhone: ${b.requested_phone}` : ''}\nClient: ${b.client_name}${b.client_phone ? `, ${b.client_phone}` : ''}\nExam: ${prettyDate(b.dme_date)}${b.dme_time ? ' at ' + prettyTime(b.dme_time) : ''}\nLocation: ${where}${b.doctor ? `\nDoctor: ${b.doctor}` : ''}\nDemand letter: ${b.demand_status || ''}\nResponse letter: ${b.response_status || ''}\n\nOpen the job to assign a nurse:\n\n${appUrl(req)}/bookings/${id}\n\nThank you,\nNutris app` });
 }
 
 // Office card listing new firm and nurse accounts waiting for approval.
