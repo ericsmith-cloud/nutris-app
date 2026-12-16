@@ -1105,7 +1105,7 @@ async function handle(req, res) {
       const f = await readBody(req);
       db.prepare('UPDATE bookings SET billing_address = ?, work_completed = ?, invoice_number = ?, invoice_approved = ? WHERE id = ?')
         .run(String(f.billing_address || '').trim().slice(0, 500) || null, String(f.work_completed || '').trim().slice(0, 4000) || null,
-          String(f.invoice_number || '').trim().slice(0, 40) || null, f.invoice_approved ? 1 : 0, id);
+          ((x) => (b.invoice_number === `N-${id}` && (!x || x === String(id)) ? b.invoice_number : x || null))(String(f.invoice_number || '').trim().slice(0, 40)), f.invoice_approved ? 1 : 0, id);
       db.prepare('DELETE FROM invoice_items WHERE booking_id = ?').run(id);
       const ins = db.prepare('INSERT INTO invoice_items (booking_id, code, name, qty, price, sort) VALUES (?, ?, ?, ?, ?, ?)');
       for (let i = 0; i < 30; i++) {
@@ -1302,6 +1302,8 @@ async function handle(req, res) {
       const c = cleanBooking(rawEdit);
       if (!c.dme_date || !c.client_name || !c.state) return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Date, client name and state are required.')}`);
       const before = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+      // The office sees the automatic invoice number without its N- prefix; leaving the box blank keeps it.
+      if (before && before.invoice_number === `N-${id}` && (!c.invoice_number || c.invoice_number === String(id))) c.invoice_number = before.invoice_number;
       db.prepare(`UPDATE bookings SET zip=:zip, dme_date=:dme_date, dme_time=:dme_time, law_firm=:law_firm, requested_by=:requested_by, requested_email=:requested_email, client_name=:client_name, client_phone=:client_phone,
         address=:address, city=:city, state=:state, doctor=:doctor, demand_status=:demand_status, response_status=:response_status, client_called=:client_called,
         summary_sent=:summary_sent, cancelled=:cancelled, notes=:notes, date_received=:date_received, language=:language, fee=:fee, missing_info=:missing_info,
