@@ -929,7 +929,7 @@ async function handle(req, res) {
       else if (files[`${k}_file`] && files[`${k}_file`].data.length) added.push(`(${files[`${k}_file`].filename} was not a supported file type)`);
     }
     const loginNote = raw.make_login ? ' ' + makeLoginFromBooking(newId, appUrl(req)) : '';
-    return redirect(res, `/bookings/${newId}?msg=${encodeURIComponent(`Booking saved.${added.length ? ` Letters: ${added.join(', ')}.` : ''}${loginNote} Pick a nurse below.`)}`);
+    return redirect(res, `/bookings/${newId}?msg=${encodeURIComponent(`Job saved.${added.length ? ` Letters: ${added.join(', ')}.` : ''}${loginNote} Pick a nurse below.`)}`);
   }
 
   if ((mm = p.match(/^\/bookings\/(\d+)\/note$/)) && m === 'POST') {
@@ -1011,7 +1011,7 @@ async function handle(req, res) {
       res.liveDone = true; live.emit({ t: 'cell', b: id, f: field, color });
       return json({ ok: true });
     }
-    if (field === 'nurse') return json({ error: 'Open the booking to change the nurse' }, 400);
+    if (field === 'nurse') return json({ error: 'Open the job to change the nurse' }, 400);
     const raw = String(j.value ?? '').trim().slice(0, 2000);
     const imp = require('./lib/importer');
     let value = raw || null, shown = raw, reload = false;
@@ -1060,7 +1060,7 @@ async function handle(req, res) {
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(to ? 'Booking cancelled. It stays on record and can be restored from the toolbar.' : 'Booking restored.')}`);
     }
     // Permanent delete: only for a booking that is already cancelled (two deliberate steps). Removes its files and history too.
-    if (!b.cancelled) return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Cancel the booking first. Only cancelled bookings can be deleted forever.')}`);
+    if (!b.cancelled) return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Cancel the job first. Only cancelled jobs can be deleted forever.')}`);
     const stored = [...db.prepare('SELECT stored FROM documents WHERE booking_id = ?').all(id), ...db.prepare('SELECT stored FROM deleted_documents WHERE booking_id = ?').all(id)].map((d) => d.stored);
     db.exec('BEGIN');
     try {
@@ -1069,7 +1069,7 @@ async function handle(req, res) {
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
     for (const f of stored) { try { fs.unlinkSync(path.join(db.DOCS_DIR, path.basename(f))); } catch (e) { /* already gone */ } }
-    return redirect(res, `/bookings?msg=${encodeURIComponent(`${b.client_name}'s booking for ${prettyDate(b.dme_date)} was deleted.`)}`);
+    return redirect(res, `/bookings?msg=${encodeURIComponent(`${b.client_name}'s job for ${prettyDate(b.dme_date)} was deleted.`)}`);
   }
   if ((mm = p.match(/^\/bookings\/(\d+)\/(activity|billing|invoice|invoice-email|paid|files\.zip)$/))) {
     const id = Number(mm[1]);
@@ -1436,7 +1436,7 @@ async function handle(req, res) {
       const f = await readBody(req);
       const n = (v, d, max) => Math.max(0, Math.min(max, Number.parseInt(v, 10) || d));
       const made = testdata.generate({ firms: n(f.firms, 20, 200), nurses: n(f.nurses, 60, 1000), bookings: n(f.bookings, 300, 5000) });
-      return redirect(res, `/test?msg=${encodeURIComponent(`Added ${made.bookings} bookings, ${made.nurses} nurses, ${made.firms} law firms and ${made.documents} documents (fake letters, summaries and audio).`)}`);
+      return redirect(res, `/test?msg=${encodeURIComponent(`Added ${made.bookings} jobs, ${made.nurses} nurses, ${made.firms} law firms and ${made.documents} documents (fake letters, summaries and audio).`)}`);
     }
     if (p === '/test/wipe' && m === 'POST') { testdata.wipe(); return redirect(res, `/test?msg=${encodeURIComponent('Everything was erased. The test copy is empty again.')}`); }
     if (p === '/test/rehearse' && m === 'POST') {
@@ -1711,7 +1711,7 @@ async function handle(req, res) {
         }
         for (const name of newNurses) {
           const st = top(good.filter((i) => i.nurse === name).map((i) => i.state)) || 'CA';
-          const r = db.prepare('INSERT INTO nurses (name, state, priority, weekly_promise, active, notes) VALUES (?, ?, 99, 0, 1, ?)').run(name, st, 'Added from the bookings spreadsheet. Add phone and priority.');
+          const r = db.prepare('INSERT INTO nurses (name, state, priority, weekly_promise, active, notes) VALUES (?, ?, 99, 0, 1, ?)').run(name, st, 'Added from the jobs spreadsheet. Add phone and priority.');
           nurseByName.set(name.toLowerCase(), Number(r.lastInsertRowid));
         }
         for (const i of parsed.items.filter((x) => x.availability && x.awayKnown)) {
@@ -1726,7 +1726,7 @@ async function handle(req, res) {
         }
         db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
-      return redirect(res, `/bookings?show=all&msg=${encodeURIComponent(`${good.length} bookings added, with ${newFirms.length} new law firms and ${newNurses.length} new nurses.`)}`);
+      return redirect(res, `/bookings?show=all&msg=${encodeURIComponent(`${good.length} jobs added, with ${newFirms.length} new law firms and ${newNurses.length} new nurses.`)}`);
     }
   }
 
