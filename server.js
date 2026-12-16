@@ -11,6 +11,7 @@ const FV = require('./lib/firmviews');
 const mailer = require('./lib/mailer');
 const live = require('./lib/live');
 const backup = require('./lib/backup');
+const xero = require('./lib/xero');
 const auto = require('./lib/auto');
 const testdata = require('./lib/testdata');
 const { STATES, DOC_STATUSES, MISSING, prettyTime, prettyDate, prettyStamp, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
@@ -849,6 +850,7 @@ async function handle(req, res) {
   if (isNurseArea) return redirect(res, '/');
   V.setUnread(db.prepare("SELECT COUNT(*) c FROM exam_notes WHERE author IN ('nurse', 'firm') AND read_at IS NULL").get().c);
   V.setAppUrl(appUrl(req));
+  V.setXero(xero.connected());
 
   if (p === '/live'
  && m === 'GET') return live.stream(req, res);
@@ -1141,7 +1143,12 @@ async function handle(req, res) {
         text: `Hello${b.requested_by ? ' ' + String(b.requested_by).split(' ')[0] : ''},\n\nPlease find the invoice for ${b.client_name}'s defense medical exam on ${b.dme_date}${b.doctor ? ` with ${b.doctor}` : ''}.\n\nInvoice: ${no}\n${lines}\nTotal: ${$(total(list))}\n\nQuestions about this invoice? Reply to this email or call 1-833-WE-DO-DME’s.\n\nThank you for choosing Nutris\n1-833-WE-DO-DME’s · ${V.OFFICE_EMAIL}` });
       db.prepare("UPDATE bookings SET invoice_sent_at = datetime('now') WHERE id = ?").run(id);
       logEvent(id, `Invoice ${no} sent to the law firm (${b.requested_email})`);
-      return back(mailer.enabled() ? `Invoice ${no} emailed to ${b.requested_email}.` : `Invoice ${no} saved to send once email is set up.`, 'invoice');
+      let xnote = '';
+      if (xero.connected() && xero.status().auto) {
+        try { const r = await xero.pushInvoice(id); xnote = ` Also ${r.updated ? 'updated in' : 'sent to'} Xero.`; }
+        catch (e) { xnote = ` Xero did not take it: ${e.message}`; }
+      }
+      return back((mailer.enabled() ? `Invoice ${no} emailed to ${b.requested_email}.` : `Invoice ${no} saved to send once email is set up.`) + xnote, 'invoice');
     }
     if (mm[2] === 'paid' && m === 'POST') {
       db.prepare(`UPDATE bookings SET paid_at = ${b.paid_at ? 'NULL' : "datetime('now')"} WHERE id = ?`).run(id);
@@ -1156,6 +1163,55 @@ async function handle(req, res) {
       return require('./lib/zip').streamZip(res, docs.map((d) => ({ name: d.filename, path: path.join(db.DOCS_DIR, path.basename(d.stored)) })));
     }
     return redirect(res, `/bookings/${id}`);
+  }
+  // ---------- Xero (office only): send invoices to the books and read back payments ----------
+  if (p === '/xero' && m === 'GET') {
+    const st = xero.status();
+    let accounts = [];
+    if (st.connected) { try { accounts = await xero.revenueAccounts(); } catch (e) { st.lastError = st.lastError || e.message; } }
+    const rows = db.prepare(`SELECT b.id, b.client_name, b.law_firm, b.dme_date, b.fee, b.invoice_number, b.invoice_sent_at, b.paid_at, b.xero_invoice_id, b.xero_status, b.xero_amount_due, b.xero_synced_at, b.xero_error,
+      (SELECT SUM(qty * price) FROM invoice_items i WHERE i.booking_id = b.id) AS items_total
+      FROM bookings b WHERE b.cancelled = 0 AND (b.invoice_sent_at IS NOT NULL OR b.xero_invoice_id IS NOT NULL OR b.xero_error IS NOT NULL) ORDER BY COALESCE(b.invoice_sent_at, b.xero_synced_at) DESC LIMIT 400`).all();
+    return send(res, 200, FV.xeroPage(st, rows, accounts, xero.redirectUri(appUrl(req)), msg));
+  }
+  if (p === '/xero/connect' && m === 'GET') {
+    if (!xero.configured()) return redirect(res, '/xero');
+    return redirect(res, xero.authUrl(appUrl(req)));
+  }
+  if (p === '/xero/callback' && m === 'GET') {
+    if (url.searchParams.get('error')) return redirect(res, '/xero?msg=' + encodeURIComponent('Xero was not connected: the request was declined.'));
+    try {
+      const org = await xero.finishConnect(url.searchParams.get('code') || '', url.searchParams.get('state') || '', appUrl(req));
+      return redirect(res, '/xero?msg=' + encodeURIComponent(`Connected to Xero: ${org.name}.`));
+    } catch (e) { return redirect(res, '/xero?msg=' + encodeURIComponent(e.message)); }
+  }
+  if (p === '/xero/settings' && m === 'POST') {
+    const f = await readBody(req);
+    if (f.org) xero.chooseOrg(String(f.org));
+    xero.set('xero_mode', f.mode === 'AUTHORISED' ? 'AUTHORISED' : 'DRAFT');
+    xero.set('xero_account', String(f.account || '').trim().slice(0, 20));
+    xero.set('xero_terms', Math.min(120, Math.max(0, Number(f.terms) || 30)));
+    xero.set('xero_auto', f.auto ? '1' : '0');
+    return redirect(res, '/xero?msg=' + encodeURIComponent('Xero settings saved.'));
+  }
+  if (p === '/xero/disconnect' && m === 'POST') { xero.disconnect(); return redirect(res, '/xero?msg=' + encodeURIComponent('Disconnected from Xero. Invoices already in Xero were not changed.')); }
+  if (p === '/xero/sync' && m === 'POST') {
+    try { const r = await xero.sync(); return redirect(res, '/xero?msg=' + encodeURIComponent(`Checked ${r.checked} invoice${r.checked === 1 ? '' : 's'} in Xero. ${r.paid} newly marked paid.`)); }
+    catch (e) { return redirect(res, '/xero?msg=' + encodeURIComponent('Could not check Xero: ' + e.message)); }
+  }
+  if (p === '/xero/send-all' && m === 'POST') {
+    const ids = db.prepare('SELECT id FROM bookings WHERE cancelled = 0 AND invoice_sent_at IS NOT NULL AND xero_invoice_id IS NULL ORDER BY invoice_sent_at LIMIT 50').all().map((r) => r.id);
+    let ok = 0, bad = 0;
+    for (const id of ids) { try { await xero.pushInvoice(id); ok++; } catch { bad++; } }
+    return redirect(res, '/xero?msg=' + encodeURIComponent(`${ok} invoice${ok === 1 ? '' : 's'} sent to Xero${bad ? `, ${bad} could not be sent (see the red notes below)` : ''}.`));
+  }
+  if ((mm = p.match(/^\/xero\/send\/(\d+)$/)) && m === 'POST') {
+    const id = Number(mm[1]);
+    const f = await readBody(req);
+    const to = f.back === 'job' ? `/bookings/${id}` : '/xero';
+    const tail = f.back === 'job' ? '#invoice' : '';
+    try { const r = await xero.pushInvoice(id); return redirect(res, `${to}?msg=${encodeURIComponent(`Invoice ${r.number} ${r.updated ? 'updated in' : 'sent to'} Xero as ${r.status === 'DRAFT' ? 'a draft' : 'approved'}.`)}${tail}`); }
+    catch (e) { return redirect(res, `${to}?msg=${encodeURIComponent('Xero: ' + e.message)}${tail}`); }
   }
   if (p === '/invoices' && m === 'GET') {
     const show = ['ready', 'invoiced', 'paid', 'upcoming', 'all'].includes(url.searchParams.get('show')) ? url.searchParams.get('show') : 'ready';
@@ -1780,6 +1836,8 @@ async function handle(req, res) {
 }
 
 backup.start();
+xero.register({ logEvent, feeNumber: V.feeNumber });
+xero.start();
 auto.start(process.env.APP_URL || 'https://nutris-app.onrender.com');
 // After any change is saved (by the office, a nurse, a law firm or the public booking form), tell every open office page.
 const LIVE_SKIP = /^\/(login|logout|live|help\/ask|twilio\/inbound|nurse\/login|nurse\/password|firm\/login|firm\/password|automations\/test-text)$/;
