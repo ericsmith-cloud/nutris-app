@@ -6,17 +6,18 @@
     input.setAttribute('autocomplete', 'off');
     var box = document.createElement('div'); box.className = 'addrbox'; box.hidden = true;
     var wrap = input.parentNode; wrap.classList.add('addrwrap'); wrap.appendChild(box);
-    var timer = null, items = [], at = -1, session = token(), seq = 0;
+    var timer = null, items = [], at = -1, session = token(), seq = 0, quiet = false;
     function field(n) { return form.querySelector('[name="' + n + '"]'); }
-    function close() { box.hidden = true; at = -1; }
+    function close() { box.hidden = true; at = -1; items = []; clearTimeout(timer); seq++; }
     function fill(a) {
       input.value = a.address || input.value;
       var c = field('city'), s = field('state'), z = field('zip');
       if (c && a.city) c.value = a.city;
       if (s && a.state) { s.value = a.state; if (s.value !== a.state) { [].forEach.call(s.options || [], function (o) { if (o.value.toUpperCase() === a.state.toUpperCase() || o.text.toUpperCase() === a.state.toUpperCase()) s.value = o.value; }); } }
       if (z && a.zip) z.value = a.zip;
+      quiet = true;
       [input, c, s, z].forEach(function (el) { if (el) { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); el.classList.add('addrok'); setTimeout(function () { el.classList.remove('addrok'); }, 1600); } });
-      close(); session = token();
+      quiet = false; close(); session = token();
     }
     function pick(i) {
       var a = items[i]; if (!a) return;
@@ -39,6 +40,7 @@
       box.hidden = !items.length;
     }
     input.addEventListener('input', function () {
+      if (quiet) return; // the box was just filled from a pick: do not search again
       clearTimeout(timer); var q = input.value.trim();
       if (q.length < 3) { items = []; return close(); }
       timer = setTimeout(function () {
