@@ -1145,3 +1145,7 @@ header.top nav a .badge{margin-left:4px}
 html.pgdark .msearch,html.pgdark .csearch{background:#1b1740;color:#f2f0ff;border-color:#4a3f8a}
 html.pgdark .mthread,html.pgdark .mnew{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.16)}
 html.pgdark .mthread.unread{border-color:#ff6b9a}
+
+/* Public page: welcome strip pointing to the main website */
+.lp-welcome{background:#00AFEF;color:#06203a;font-weight:600;font-size:14px;text-align:center;padding:8px 0}
+.lp-welcome a{color:#06203a;text-decoration:underline;font-weight:800;white-space:nowrap}
