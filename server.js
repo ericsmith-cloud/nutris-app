@@ -385,7 +385,8 @@ function cleanBooking(f) {
     law_firm: f.law_firm?.trim() || null,
     requested_by: f.requested_by?.trim() || null,
     requested_email: EMAIL_RE.test((f.requested_email || '').trim()) ? f.requested_email.trim() : null,
-    client_name: f.client_name?.trim() || null,
+    // Forms ask for first and last name in separate boxes; they are stored together as one name.
+    client_name: [f.client_first, f.client_last].map((x) => String(x || '').trim()).filter(Boolean).join(' ') || f.client_name?.trim() || null,
     client_phone: f.client_phone?.trim() || null,
     address: f.address?.trim() || null,
     city: f.city?.trim() || null,
@@ -529,7 +530,7 @@ async function handle(req, res) {
       try { parsed = parseMultipart(await readRaw(req, 2 * FIRM_FILE_MAX + 2 * MB), req.headers['content-type']); }
       catch (e) { return send(res, 413, V.requestPage(firm, {}, 'Those files are too large. Each file can be up to 15 MB.')); }
       const f = parsed.fields;
-      if (f.website) return send(res, 200, V.requestThanks(firm, { client_name: f.client_name || '', dme_date: '' })); // bots fill the hidden field
+      if (f.website) return send(res, 200, V.requestThanks(firm, { client_name: f.client_name || [f.client_first, f.client_last].filter(Boolean).join(' '), dme_date: '' })); // bots fill the hidden field
       const r = formBooking(f, parsed.files, { lawFirm: firm.is_general ? '' : firm.name, firmId: firm.is_general ? null : firm.id });
       if (r.error) return send(res, 400, V.requestPage(firm, f, r.error));
       const b = r.b;
