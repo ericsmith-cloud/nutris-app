@@ -1367,6 +1367,7 @@ async function handle(req, res) {
       const before = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
       // The client email box is no longer on the office form: keep whatever email the job already has.
       if (before && rawEdit.client_email === undefined) c.client_email = before.client_email;
+      if (before) c.client_sms_ok = before.client_sms_ok || 0; // the tick box was removed from the form: keep what was recorded
       // The office sees the automatic invoice number without its N- prefix; leaving the box blank keeps it.
       if (before && before.invoice_number === `N-${id}` && (!c.invoice_number || c.invoice_number === String(id))) c.invoice_number = before.invoice_number;
       db.prepare(`UPDATE bookings SET zip=:zip, dme_date=:dme_date, dme_time=:dme_time, law_firm=:law_firm, requested_by=:requested_by, requested_email=:requested_email, client_name=:client_name, client_phone=:client_phone,
