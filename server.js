@@ -242,6 +242,8 @@ function formBooking(f, files, { lawFirm, firmId, firmUserId = null }) {
   b.response_status = has('response') ? 'Received' : (b.response_status === "Won't have it" ? b.response_status : "Don't have it yet");
   delete b.firm_user_id;
   b.client_sms_ok = 0; // only staff can record that the client agreed
+  const twin = recentTwin(b, 15);
+  if (twin) return { id: twin.id, b, dup: true };
   const id = insertBooking(b);
   if (f.sms_consent && b.requested_phone) db.prepare("UPDATE bookings SET requested_sms_at = datetime('now') WHERE id = ?").run(id);
   if (firmUserId) db.prepare('UPDATE bookings SET firm_user_id = ? WHERE id = ?').run(firmUserId, id);
@@ -467,6 +469,13 @@ function candidates(b) {
 const BOOKING_COLS = ['dme_date', 'dme_time', 'law_firm', 'requested_by', 'requested_email', 'client_name', 'client_phone', 'address', 'city', 'state', 'doctor',
   'demand_status', 'response_status', 'client_called', 'summary_sent', 'cancelled', 'notes', 'firm_id', 'source',
   'date_received', 'language', 'fee', 'missing_info', 'invoice_approved', 'report_received', 'invoice_number', 'nurse_id', 'client_email', 'nurse_notes', 'folder_sent', 'marked_complete', 'nurse_paid', 'requested_phone', 'client_sms_ok', 'exam_type', 'attorney_name', 'zip'];
+// The same request arriving twice within a few minutes (a double click, or the thank-you page refreshed) is one job, not two.
+function recentTwin(b, minutes) {
+  if (!b.client_name || !b.dme_date) return null;
+  return db.prepare(`SELECT id FROM bookings WHERE cancelled = 0 AND lower(client_name) = lower(?) AND dme_date = ? AND COALESCE(dme_time, '') = ? AND lower(COALESCE(law_firm, '')) = lower(?)
+    AND created_at >= datetime('now', ?) ORDER BY id DESC LIMIT 1`).get(b.client_name, b.dme_date, b.dme_time || '', b.law_firm || '', `-${minutes} minutes`) || null;
+}
+
 function insertBooking(b) {
   const row = Object.fromEntries(BOOKING_COLS.map((c) => [c, b[c] ?? null]));
   row.source = b.source || 'staff';
@@ -547,7 +556,7 @@ async function handle(req, res) {
       const r = formBooking(f, parsed.files, { lawFirm: firm.is_general ? '' : firm.name, firmId: firm.is_general ? null : firm.id });
       if (r.error) return send(res, 400, V.requestPage(firm, f, r.error));
       const b = r.b;
-      sendRequestEmail(req, r.id, b);
+      if (!r.dup) sendRequestEmail(req, r.id, b);
       return send(res, 200, V.requestThanks(firm, b));
     }
   }
@@ -740,7 +749,7 @@ async function handle(req, res) {
       const f = { ...parsed.fields, requested_by: user.name, requested_email: user.email, requested_phone: parsed.fields.requested_phone || user.phone || '' };
       const r = formBooking(f, parsed.files, { lawFirm: firm ? firm.name : user.firm_name, firmId: firm ? firm.id : null, firmUserId: user.id });
       if (r.error) return send(res, 400, FV.firmBookPage(user, firm, parsed.fields, r.error));
-      sendRequestEmail(req, r.id, r.b);
+      if (!r.dup) sendRequestEmail(req, r.id, r.b);
       return redirect(res, `/firm/b/${r.id}?msg=${encodeURIComponent('Request received. Nutris will confirm your nurse shortly.')}`);
     }
     if ((mm = p.match(/^\/firm\/b\/(\d+)\/message$/)) && m === 'POST') {
@@ -972,8 +981,10 @@ async function handle(req, res) {
     const b = cleanBooking(raw);
     b.date_received = b.date_received || today();
     if (!b.dme_date || !b.client_name || !b.state) return send(res, 400, V.layout('Missing info', '<section class="card"><p>Date, client name and state are required. <a href="javascript:history.back()">Go back</a></p></section>'));
+    const twin = recentTwin(b, 2);
+    if (twin) return redirect(res, `/bookings/${twin.id}?msg=${encodeURIComponent('This job was already saved a moment ago, so a second copy was not made.')}`);
     const newId = insertBooking(b);
-    logEvent(newId, 'Booking added by the office');
+    logEvent(newId, 'Job added by the office');
     const added = [];
     for (const k of ['demand', 'response']) {
       const saved = saveDoc(newId, k, files[`${k}_file`], STAFF_FILE_MAX, 'staff');

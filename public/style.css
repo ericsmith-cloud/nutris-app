@@ -1256,3 +1256,5 @@ html.pgdark .addropt span{color:#b9b3e6}
 /* When a link jumps to the calendar, stop below the fixed top menu so the calendar's own buttons stay in view */
 #calendar, #sheet, #notes, #activity, #invoice, #files { scroll-margin-top: 84px; }
 @media (pointer: coarse) and (max-width: 1100px) { #calendar, #sheet, #notes, #activity, #invoice, #files { scroll-margin-top: 58px; } }
+
+button.sending { opacity: .6; cursor: progress; }

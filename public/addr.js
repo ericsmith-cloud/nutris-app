@@ -73,3 +73,18 @@
   window.addEventListener('load', show);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show); else show();
 })();
+
+// One press is enough: after a form is sent, its buttons switch off so a second click cannot send it twice.
+(function () {
+  document.addEventListener('submit', function (e) {
+    var f = e.target; if (!f || e.defaultPrevented || (f.getAttribute('method') || '').toLowerCase() !== 'post') return;
+    if (f.dataset.sent) { e.preventDefault(); return; }
+    f.dataset.sent = '1';
+    setTimeout(function () {
+      [].forEach.call(f.querySelectorAll('button'), function (b) { if ((b.getAttribute('type') || 'submit') === 'submit') { b.disabled = true; b.classList.add('sending'); } });
+    }, 0);
+    setTimeout(function () { release(f); }, 12000);
+  });
+  function release(f) { delete f.dataset.sent; [].forEach.call(f.querySelectorAll('button.sending'), function (b) { b.disabled = false; b.classList.remove('sending'); }); }
+  window.addEventListener('pageshow', function () { [].forEach.call(document.querySelectorAll('form'), release); });
+})();
