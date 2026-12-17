@@ -256,10 +256,23 @@ function sendRequestEmail(req, id, b) {
   const row = db.prepare('SELECT upload_token FROM bookings WHERE id = ?').get(id);
   const mail = FV.requestEmail({ ...b, upload_token: row && row.upload_token }, appUrl(req));
   mailer.queueEmail({ to: b.requested_email, subject: mail.subject, text: mail.text, kind: 'request-received', bookingId: id });
-  // Tell the office inbox too, so a new request is seen in email as well as in the app.
+  // Tell the office inbox too, with the details and the files the firm attached. Replying goes straight to the requester.
   const where = [b.address, b.city, [b.state, b.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-  mailer.queueEmail({ to: V.OFFICE_EMAIL, kind: 'new-request', bookingId: id, recipient: 'office', subject: `New DME request: ${b.client_name}, ${prettyDate(b.dme_date)} (${b.law_firm || 'law firm'})`,
-    text: `A new request came in through the Nutris app.\n\nJob: #${id}\nLaw firm: ${b.law_firm || ''}\nRequested by: ${b.requested_by || ''}\nEmail: ${b.requested_email || ''}${b.requested_phone ? `\nPhone: ${b.requested_phone}` : ''}\nClient: ${b.client_name}${b.client_phone ? `, ${b.client_phone}` : ''}\nExam: ${prettyDate(b.dme_date)}${b.dme_time ? ' at ' + prettyTime(b.dme_time) : ''}\nLocation: ${where}${b.doctor ? `\nDoctor: ${b.doctor}` : ''}\nDemand letter: ${b.demand_status || ''}\nResponse letter: ${b.response_status || ''}\n\nOpen the job to assign a nurse:\n\n${appUrl(req)}/bookings/${id}\n\nThank you,\nNutris app` });
+  const docs = db.prepare("SELECT kind, filename, stored, size FROM documents WHERE booking_id = ? AND kind IN ('demand', 'response') ORDER BY id").all(id);
+  const TYPES = { pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', heic: 'image/heic', tif: 'image/tiff', tiff: 'image/tiff', txt: 'text/plain' };
+  const attachments = []; let bytes = 0; const left = [];
+  for (const d of docs) {
+    if (bytes + d.size > 18 * 1024 * 1024) { left.push(d.filename); continue; } // keep the email under Gmail's size limit
+    try { attachments.push({ filename: `${d.kind === 'demand' ? 'Demand' : 'Response'} - ${d.filename}`, data: fs.readFileSync(path.join(db.DOCS_DIR, d.stored)), type: TYPES[fileExt(d.filename)] }); bytes += d.size; } catch { left.push(d.filename); }
+  }
+  const filesLine = docs.length ? `Files attached: ${attachments.length ? attachments.map((a) => a.filename).join('; ') : 'none'}${left.length ? `\nToo large to attach, open them on the job: ${left.join('; ')}` : ''}` : 'Files attached: none sent with the request';
+  mailer.queueEmail({ to: V.OFFICE_EMAIL, kind: 'new-request', bookingId: id, recipient: 'office', attachments, replyTo: b.requested_email || '',
+    subject: `New DME request: ${b.client_name}, ${prettyDate(b.dme_date)} (${b.law_firm || 'law firm'})`,
+    text: `A new request came in through the Nutris app.\n\nJob: #${id}\nLaw firm: ${b.law_firm || ''}\nRequested by: ${b.requested_by || ''}\nEmail: ${b.requested_email || ''}${b.requested_phone ? `\nPhone: ${b.requested_phone}` : ''}\nClient: ${b.client_name}${b.client_phone ? `, ${b.client_phone}` : ''}\nExam: ${prettyDate(b.dme_date)}${b.dme_time ? ' at ' + prettyTime(b.dme_time) : ''}\nLocation: ${where}${b.doctor ? `\nDoctor: ${b.doctor}` : ''}\nDemand letter: ${b.demand_status || ''}\nResponse letter: ${b.response_status || ''}${b.notes ? `\nNotes from the firm: ${b.notes}` : ''}\n${filesLine}\n\nOpen the job to assign a nurse:\n\n${appUrl(req)}/bookings/${id}\n\nReplying to this email goes to ${b.requested_email || 'the requester'}.\n\nThank you,\nNutris app` });
+  // And put it in the office's Messages inbox in the app, as an unread message from the law firm.
+  db.prepare("INSERT INTO exam_notes (booking_id, nurse_id, author, body, party) VALUES (?, NULL, 'firm', ?, 'firm')")
+    .run(id, `New request from ${b.requested_by || 'the law firm'}: ${b.client_name}, ${prettyDate(b.dme_date)}${b.dme_time ? ' at ' + prettyTime(b.dme_time) : ''}, ${where || 'location to come'}.${docs.length ? ` ${docs.length} file${docs.length === 1 ? '' : 's'} attached.` : ' No letters attached yet.'}${b.notes ? ` Note: ${b.notes}` : ''}`);
+  live.emit({ t: 'msg', b: id, from: b.law_firm || b.requested_by || 'a law firm', about: b.client_name || '', at: 'activity' });
 }
 
 // Office card listing new firm and nurse accounts waiting for approval.
