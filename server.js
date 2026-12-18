@@ -1722,6 +1722,23 @@ async function handle(req, res) {
     const bar = `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;background:#16212B;color:#fff;padding:12px 18px;font-size:14px;">Sample of the email to <strong>${who}</strong> (made-up people) · Subject: <strong>${pv.subject.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</strong><div style="color:#9FD9F3;font-size:12px;margin-top:4px;">Text version: ${pv.text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</div></div>`;
     return send(res, 200, pv.html.replace('<body style="margin:0;padding:0;background:#EEF2F5;">', '<body style="margin:0;padding:0;background:#EEF2F5;">' + bar));
   }
+  // Send one test email right now and show exactly what the mail server answered.
+  if (p === '/automations/test-email' && m === 'POST') {
+    if (!mailer.enabled()) return redirect(res, '/automations?msg=' + encodeURIComponent('Email is not set up: the SMTP_PASS setting is missing in Render (or EMAIL_OFF is on).'));
+    const f = await readBody(req);
+    const to = EMAIL_RE.test(String(f.to || '').trim()) ? String(f.to).trim() : V.OFFICE_EMAIL;
+    try {
+      await mailer.smtpSend({ to, subject: 'Nutris test email', text: `This is a test email from the Nutris app.\n\nIf you are reading this, email sending works.\n\nThank you,\nNutris` });
+      return redirect(res, '/automations?msg=' + encodeURIComponent(`Test email sent to ${to}. Check that inbox (and its spam folder).`));
+    } catch (e) {
+      const raw = String(e.message || e);
+      const hint = /535|Username and Password|BadCredentials|not accepted/i.test(raw) ? ' This means Gmail rejected the sign-in: the app password in Render (SMTP_PASS) is wrong or was revoked. Create a new app password for the WeDoDMEs Google account and put it in Render.'
+        : /534|Application-specific password|InvalidSecondFactor/i.test(raw) ? ' Gmail wants an app password: turn on 2-Step Verification for the WeDoDMEs account, create an app password, and put it in Render as SMTP_PASS.'
+        : /timed out|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN/i.test(raw) ? ' The app could not reach the mail server at all. That is a connection problem between Render and Gmail, not the password.'
+        : /550|553|5\.7\.1|relay|Sender address rejected/i.test(raw) ? ' Gmail refused the sender or recipient address. Check that OFFICE_EMAIL in Render is the same account the app password belongs to.' : '';
+      return redirect(res, '/automations?msg=' + encodeURIComponent(`Test email FAILED. The mail server said: ${raw.slice(0, 220)}.${hint}`));
+    }
+  }
   if (p === '/automations/test-text' && m === 'POST') {
     const f = await readBody(req);
     const to = mailer.e164(f.phone);
