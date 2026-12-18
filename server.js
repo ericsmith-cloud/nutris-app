@@ -13,6 +13,7 @@ const live = require('./lib/live');
 const backup = require('./lib/backup');
 const xero = require('./lib/xero');
 const addr = require('./lib/addr');
+const fees = require('./lib/fees');
 const auto = require('./lib/auto');
 const testdata = require('./lib/testdata');
 const { STATES, DOC_STATUSES, MISSING, prettyTime, prettyDate, prettyStamp, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
@@ -416,7 +417,8 @@ function cleanBooking(f) {
     notes: f.notes?.trim() || null,
     date_received: /^\d{4}-\d{2}-\d{2}$/.test(f.date_received || '') ? f.date_received : null,
     language: f.language?.trim() || null,
-    fee: f.fee?.trim() || null,
+    fee: (f.extras_form ? (fees.readFeeText(f.fee).base ? String(fees.readFeeText(f.fee).base) : f.fee?.trim()) : f.fee?.trim()) || null,
+    extra_fees: f.extras_form ? JSON.stringify([...fees.fromForm(f), ...fees.readFeeText(f.fee).extras]) : null,
     missing_info: f.missing_info?.trim() || null,
     invoice_approved: f.invoice_approved ? 1 : 0,
     report_received: f.report_received ? 1 : 0,
@@ -468,7 +470,7 @@ function candidates(b) {
 
 const BOOKING_COLS = ['dme_date', 'dme_time', 'law_firm', 'requested_by', 'requested_email', 'client_name', 'client_phone', 'address', 'city', 'state', 'doctor',
   'demand_status', 'response_status', 'client_called', 'summary_sent', 'cancelled', 'notes', 'firm_id', 'source',
-  'date_received', 'language', 'fee', 'missing_info', 'invoice_approved', 'report_received', 'invoice_number', 'nurse_id', 'client_email', 'nurse_notes', 'folder_sent', 'marked_complete', 'nurse_paid', 'requested_phone', 'client_sms_ok', 'exam_type', 'attorney_name', 'zip'];
+  'date_received', 'language', 'fee', 'missing_info', 'invoice_approved', 'report_received', 'invoice_number', 'nurse_id', 'client_email', 'nurse_notes', 'folder_sent', 'marked_complete', 'nurse_paid', 'requested_phone', 'client_sms_ok', 'exam_type', 'attorney_name', 'zip', 'extra_fees'];
 // The same request arriving twice within a few minutes (a double click, or the thank-you page refreshed) is one job, not two.
 function recentTwin(b, minutes) {
   if (!b.client_name || !b.dme_date) return null;
@@ -910,6 +912,7 @@ async function handle(req, res) {
   V.setXero(xero.connected());
   V.setDoctors(db.doctorNames);
   V.setLists(db.formLists);
+  V.setExtraNames(fees.extraNames);
 
   if (p === '/live'
  && m === 'GET') return live.stream(req, res);
@@ -1186,7 +1189,7 @@ async function handle(req, res) {
     }
     if (mm[2] === 'invoice' && m === 'GET') {
       let list = items();
-      if (!list.length && V.feeNumber(b.fee)) list = [{ code: 'DME', name: 'Certified nurse observer: defense medical exam', qty: 1, price: Number(V.feeNumber(b.fee)) }];
+      if (!list.length) list = fees.defaultLines(b);
       const no = ensureInvoiceNo();
       // Job Notes: say once that the invoice was created, and again only if its total changes.
       const money = '$' + total(list).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1198,7 +1201,7 @@ async function handle(req, res) {
     if (mm[2] === 'invoice-email' && m === 'POST') {
       if (!b.requested_email) return back('Add the law firm email first (Exam details).', 'invoice');
       let list = items();
-      if (!list.length && V.feeNumber(b.fee)) list = [{ name: 'Certified nurse observer: defense medical exam', qty: 1, price: Number(V.feeNumber(b.fee)) }];
+      if (!list.length) list = fees.defaultLines(b);
       const no = ensureInvoiceNo();
       const $ = (n) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const lines = list.map((x) => `  ${x.name}${x.qty !== 1 ? ` (${x.qty} x ${$(x.price)})` : ''}: ${$(x.qty * x.price)}`).join('\n');
@@ -1226,6 +1229,12 @@ async function handle(req, res) {
       return require('./lib/zip').streamZip(res, docs.map((d) => ({ name: d.filename, path: path.join(db.DOCS_DIR, path.basename(d.stored)) })));
     }
     return redirect(res, `/bookings/${id}`);
+  }
+  // The usual fee for an exam location, learned from past jobs (office only).
+  if (p === '/fees/suggest' && m === 'GET') {
+    const g = (k) => String(url.searchParams.get(k) || '').trim().slice(0, 120);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify(fees.suggest({ city: g('city'), state: g('state'), zip: g('zip'), firm: g('firm') }) || {}));
   }
   // ---------- Xero (office only): send invoices to the books and read back payments ----------
   if (p === '/xero' && m === 'GET') {
@@ -1367,6 +1376,9 @@ async function handle(req, res) {
       const before = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
       // The client email box is no longer on the office form: keep whatever email the job already has.
       if (before && rawEdit.client_email === undefined) c.client_email = before.client_email;
+      if (before && !rawEdit.extras_form) c.extra_fees = before.extra_fees; // a save from somewhere without the extra-fee rows keeps them
+      // An older fee note with words in it ("350 CX after 3 pm, was 700") is kept as typed when the amount was not changed.
+      if (before && rawEdit.extras_form && before.fee && !before.fee.includes('+') && /[a-z]/i.test(before.fee) && fees.readFeeText(before.fee).base === fees.readFeeText(c.fee).base) c.fee = before.fee;
       if (before) c.client_sms_ok = before.client_sms_ok || 0; // the tick box was removed from the form: keep what was recorded
       // The office sees the automatic invoice number without its N- prefix; leaving the box blank keeps it.
       if (before && before.invoice_number === `N-${id}` && (!c.invoice_number || c.invoice_number === String(id))) c.invoice_number = before.invoice_number;
@@ -1374,7 +1386,7 @@ async function handle(req, res) {
         address=:address, city=:city, state=:state, doctor=:doctor, demand_status=:demand_status, response_status=:response_status, client_called=:client_called,
         summary_sent=:summary_sent, cancelled=:cancelled, notes=:notes, date_received=:date_received, language=:language, fee=:fee, missing_info=:missing_info,
         invoice_approved=:invoice_approved, report_received=:report_received, invoice_number=:invoice_number, client_email=:client_email, nurse_notes=:nurse_notes,
-        folder_sent=:folder_sent, marked_complete=:marked_complete, nurse_paid=:nurse_paid, requested_phone=:requested_phone, client_sms_ok=:client_sms_ok, exam_type=:exam_type, attorney_name=:attorney_name WHERE id=:id`).run({ ...c, id });
+        folder_sent=:folder_sent, marked_complete=:marked_complete, nurse_paid=:nurse_paid, requested_phone=:requested_phone, client_sms_ok=:client_sms_ok, exam_type=:exam_type, attorney_name=:attorney_name, extra_fees=:extra_fees WHERE id=:id`).run({ ...c, id });
       if (before) logChanges(id, before, c);
       // Highlights on the sheet flag cells that need fixing: clear the flag on any field this save changed.
       if (before && before.cell_colors) {

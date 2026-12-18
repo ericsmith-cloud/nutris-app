@@ -1258,3 +1258,16 @@ html.pgdark .addropt span{color:#b9b3e6}
 @media (pointer: coarse) and (max-width: 1100px) { #calendar, #sheet, #notes, #activity, #invoice, #files { scroll-margin-top: 58px; } }
 
 button.sending { opacity: .6; cursor: progress; }
+
+/* Billing: fee suggestion and extra fees */
+.feehint{background:#E3F2FD;border:1px solid #9cc7ee;border-radius:8px;padding:8px 12px;font-size:13.5px;color:#0b3a5c;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.feehint[hidden]{display:none}
+.extras{display:grid;gap:8px;border:1px dashed #b9c9d8;border-radius:10px;padding:10px 12px}
+.extras .xlbl{font-weight:700;font-size:13px;color:var(--navy)}
+.xfee{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:8px}
+.xtotal{font-size:15px;text-align:right}.xtotal strong{font-size:18px}
+html.pgdark .feehint{background:#16303f;border-color:#2c5873;color:#d6ecfb}
+html.pgdark .extras{border-color:#3a4c5c}
+@media (pointer: coarse) and (max-width: 700px) { .form fieldset > .extras, .form fieldset > .feehint { grid-column: 1 / -1; } }
+.form fieldset > .feehint, .form fieldset > .extras, .form fieldset > .feeold { grid-column: 1 / -1; }
+.extras { max-width: 620px; } .feehint { max-width: 620px; box-sizing: border-box; } .feeold { margin: 0; }
