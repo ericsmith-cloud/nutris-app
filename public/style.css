@@ -1308,3 +1308,6 @@ label.askrow{flex-direction:row;font-weight:400;font-size:14px;color:inherit;mar
 .mailerr{color:#B3261E;font-size:12px;margin-top:3px;white-space:normal;max-width:420px}html.pgdark .mailerr{color:#ff9a8f}html.pgdark .testmail input{background:#1b1740;color:#f2f0ff;border-color:#4a3f8a}
 
 .removecard{border-color:#F2B8B5}.btn.danger{color:#B3261E;border-color:#E9A7A2}.btn.danger:hover{background:#FCE8E6}html.pgdark .btn.danger{color:#FFA198;border-color:#7a3a36}
+
+.optdemo{border:2px dashed #9DB7D5;border-radius:12px;padding:16px 18px;margin:18px 0;background:#F6FAFF;color:#1B2B3C}.optdemo-h{font-weight:700;font-size:1.1rem;margin-bottom:6px}.optdemo-h span{font-weight:400;font-size:.8rem;color:#5B6B7C;margin-left:8px}.optdemo label{display:flex;flex-direction:row;gap:10px;align-items:flex-start;font-size:.92rem;margin:10px 0}.optdemo input{margin-top:4px;flex:none}.optdemo-btn{display:inline-block;background:#1F6FB5;color:#fff;border-radius:8px;padding:8px 16px;font-weight:600}
+.textcard{margin-top:16px}.textcard.on{border-left:4px solid #2E9B5F}.textcard .smsbox{display:flex;flex-direction:row;gap:10px;align-items:flex-start;margin:10px 0;font-size:.92rem}.textcard .smsbox input{margin-top:4px;flex:none;width:auto}

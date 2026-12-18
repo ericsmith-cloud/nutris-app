@@ -688,6 +688,7 @@ async function handle(req, res) {
     return send(res, 200, JSON.stringify(out), { 'Content-Type': 'application/json; charset=utf-8' });
   }
   if (p === '/privacy' && m === 'GET') return send(res, 200, require('./lib/legal').privacyPage(V.CSS_VERSION, V.OFFICE_EMAIL));
+  if (p === '/text-alerts' && m === 'GET') return send(res, 200, require('./lib/legal').textAlertsPage(V.CSS_VERSION, V.OFFICE_EMAIL));
   if (p === '/terms' && m === 'GET') return send(res, 200, require('./lib/legal').termsPage(V.CSS_VERSION, V.OFFICE_EMAIL));
   // Nurses don't sign themselves up: the office creates their login with a temporary password.
   if (p === '/nurse/signup') return redirect(res, '/nurse/login');
@@ -863,6 +864,14 @@ async function handle(req, res) {
     nurseNew();
     const myOffers = offers.forNurse(nurse.id).map((o) => { const ob = db.prepare('SELECT * FROM bookings WHERE id = ?').get(o.booking_id); return { ...o, facts: offers.facts(ob, nurse, o.miles) }; });
     NV.setOffers(myOffers);
+    // The nurse turns her own text alerts on (she must tick the box) or off.
+    if (p === '/nurse/texts' && m === 'POST') {
+      const f = await readBody(req);
+      if (f.off) { db.prepare('UPDATE nurses SET sms_consent_at = NULL WHERE id = ?').run(nurse.id); return redirect(res, `/nurse?msg=${encodeURIComponent('Text alerts are off. You will still get emails and messages here.')}`); }
+      if (!f.agree || !mailer.e164(nurse.phone)) return redirect(res, `/nurse?msg=${encodeURIComponent('Tick the box to turn on texts.')}`);
+      db.prepare("UPDATE nurses SET sms_consent_at = datetime('now') WHERE id = ?").run(nurse.id);
+      return redirect(res, `/nurse?msg=${encodeURIComponent('Text alerts are on.')}`);
+    }
     if (p === '/nurse/offers' && m === 'GET') return send(res, 200, NV.offersPage(nurse, myOffers, nmsg));
     if ((mm = p.match(/^\/nurse\/offers\/(\d+)$/)) && m === 'POST') {
       const offer = db.prepare('SELECT * FROM job_offers WHERE id = ? AND nurse_id = ?').get(Number(mm[1]), nurse.id);
