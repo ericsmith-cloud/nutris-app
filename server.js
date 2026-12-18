@@ -232,7 +232,7 @@ function formBooking(f, files, { lawFirm, firmId, firmUserId = null }) {
   b.source = 'form';
   b.date_received = today();
   b.client_called = 0; b.summary_sent = 0; b.cancelled = 0;
-  const missing = !b.dme_date || !b.dme_time || !b.client_name || !b.client_phone || !b.address || !b.city || !b.zip || !b.state || !b.requested_by || !b.requested_email || !b.law_firm;
+  const missing = !b.dme_date || !b.dme_time || !b.client_name || !b.address || !b.city || !b.zip || !b.state || !b.requested_by || !b.requested_email || !b.law_firm;
   if (missing) return { error: 'Please fill in every field marked with *. If you attached files, attach them again.' };
   if (b.dme_date < today()) return { error: 'The exam date is in the past. Please check the date.' };
   for (const k of ['demand', 'response']) {
