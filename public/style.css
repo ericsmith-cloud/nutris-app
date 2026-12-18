@@ -1306,3 +1306,5 @@ label.askrow{flex-direction:row;font-weight:400;font-size:14px;color:inherit;mar
 
 .testmail{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 4px}.testmail input{flex:1;min-width:240px;padding:8px 10px;border:1px solid #c9d6e6;border-radius:8px;font:inherit}
 .mailerr{color:#B3261E;font-size:12px;margin-top:3px;white-space:normal;max-width:420px}html.pgdark .mailerr{color:#ff9a8f}html.pgdark .testmail input{background:#1b1740;color:#f2f0ff;border-color:#4a3f8a}
+
+.removecard{border-color:#F2B8B5}.btn.danger{color:#B3261E;border-color:#E9A7A2}.btn.danger:hover{background:#FCE8E6}html.pgdark .btn.danger{color:#FFA198;border-color:#7a3a36}

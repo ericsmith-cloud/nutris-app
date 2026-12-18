@@ -1545,6 +1545,27 @@ async function handle(req, res) {
     }
   }
 
+  // Remove a nurse: delete for good when she has no jobs on record, otherwise make her inactive so the history stays.
+  if ((mm = p.match(/^\/nurses\/(\d+)\/remove$/)) && m === 'POST') {
+    const id = Number(mm[1]);
+    const n = db.prepare('SELECT * FROM nurses WHERE id = ?').get(id);
+    if (!n) return redirect(res, '/nurses');
+    const f = await readBody(req);
+    const jobs = db.prepare('SELECT COUNT(*) c FROM bookings WHERE nurse_id = ?').get(id).c;
+    if (f.do === 'reactivate') { db.prepare('UPDATE nurses SET active = 1 WHERE id = ?').run(id); return redirect(res, `/nurses/${id}?msg=${encodeURIComponent(`${n.name} is active again.`)}`); }
+    if (f.do === 'delete' && !jobs) {
+      for (const o of db.prepare("SELECT booking_id FROM job_offers WHERE nurse_id = ? AND status = 'asked'").all(id)) logEvent(o.booking_id, `${n.name} was deleted from the nurse list, so her open job offer was withdrawn`);
+      db.prepare('DELETE FROM job_offers WHERE nurse_id = ?').run(id);
+      db.prepare('DELETE FROM time_off WHERE nurse_id = ?').run(id);
+      db.prepare('DELETE FROM exam_notes WHERE nurse_id = ? AND booking_id NOT IN (SELECT id FROM bookings)').run(id);
+      db.prepare('DELETE FROM nurses WHERE id = ?').run(id);
+      return redirect(res, `/nurses?msg=${encodeURIComponent(`${n.name} was deleted.`)}`);
+    }
+    // Has jobs on record (or asked to): hide her everywhere and sign her out, keep the history.
+    db.prepare("UPDATE job_offers SET status = 'stopped', answered_at = datetime('now') WHERE nurse_id = ? AND status = 'asked'").run(id);
+    db.prepare('UPDATE nurses SET active = 0, session_version = session_version + 1 WHERE id = ?').run(id);
+    return redirect(res, `/nurses/${id}?msg=${encodeURIComponent(f.do === 'delete' ? `${n.name} has ${jobs} job${jobs === 1 ? '' : 's'} on record, so she was made inactive instead of deleted.` : `${n.name} is now inactive: hidden from every list and signed out.`)}`);
+  }
   if ((mm = p.match(/^\/nurses\/(\d+)\/temp$/)) && m === 'POST') {
     const id = Number(mm[1]);
     const n = db.prepare('SELECT * FROM nurses WHERE id = ?').get(id);
