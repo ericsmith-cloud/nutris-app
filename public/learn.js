@@ -10,9 +10,25 @@
     if (!hits.length) return null;
     return hits.filter(function (p) { return firm && low(p.firm) === firm; })[0] || (hits.length === 1 ? hits[0] : null);
   }
-  var by = f('requested_by'), em = f('requested_email');
-  if (by) by.addEventListener('change', function () { var p = match('name', by.value); if (p) { put('requested_email', p.email); put('requested_phone', p.phone); put('law_firm', p.firm); } });
-  if (em) em.addEventListener('change', function () { var p = match('email', em.value); if (p) { put('requested_by', p.name); put('requested_phone', p.phone); put('law_firm', p.firm); } });
+  // The requester's name is two boxes. Picking a full name from the suggestions in the first box splits it across both.
+  var first = f('requested_by_first'), last = f('requested_by_last'), em = f('requested_email');
+  function fullName() { return ((first ? first.value : '') + ' ' + (last ? last.value : '')).replace(/ +/g, ' ').trim(); }
+  function setName(name) {
+    if (!first || !last || fullName()) return;
+    var w = String(name || '').trim().split(' ').filter(Boolean); if (!w.length) return;
+    first.value = w.length > 1 ? w.slice(0, -1).join(' ') : w[0]; last.value = w.length > 1 ? w[w.length - 1] : '';
+  }
+  function splitPicked(a, b) {
+    if (!a || !b) return; var w = a.value.trim().split(' ').filter(Boolean);
+    if (w.length > 1 && !b.value.trim() && people.some(function (p) { return low(p.name) === low(a.value); })) { a.value = w.slice(0, -1).join(' '); b.value = w[w.length - 1]; }
+  }
+  function known() { var p = match('name', fullName()); if (p) { put('requested_email', p.email); put('requested_phone', p.phone); put('law_firm', p.firm); } }
+  if (first) first.addEventListener('change', function () { splitPicked(first, last); known(); });
+  if (last) last.addEventListener('change', known);
+  if (em) em.addEventListener('change', function () { var p = match('email', em.value); if (p) { setName(p.name); put('requested_phone', p.phone); put('law_firm', p.firm); } });
+  // Same for the attorney: a full name picked from the list fills both boxes.
+  var af = f('attorney_name_first'), al = f('attorney_name_last');
+  if (af) af.addEventListener('change', function () { var w = af.value.trim().split(' ').filter(Boolean); if (w.length > 1 && al && !al.value.trim()) { af.value = w.slice(0, -1).join(' '); al.value = w[w.length - 1]; } });
 })();
 
 // Job form: fill the Fee from the usual price for the exam's ZIP code (or city), and keep the total up to date.

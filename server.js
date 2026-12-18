@@ -397,6 +397,7 @@ const BOOKING_SELECT = `SELECT b.*, n.name AS nurse_name, (n.password_hash IS NO
 const NOTE_SELECT = `SELECT x.*, b.client_name, b.dme_date, b.law_firm, n.name AS nurse_name FROM exam_notes x JOIN bookings b ON b.id = x.booking_id LEFT JOIN nurses n ON n.id = x.nurse_id`;
 
 function cleanBooking(f) {
+  f = withNames(f);
   const state = STATES.includes(f.state) ? f.state : null;
   const doc = (v) => (DOC_STATUSES.includes(v) ? v : "Don't have it");
   return {
@@ -440,6 +441,7 @@ function cleanBooking(f) {
 }
 
 function cleanNurse(f) {
+  f = withNames(f);
   const int = (v, d) => (v === '' || v === undefined || Number.isNaN(parseInt(v, 10)) ? d : parseInt(v, 10));
   return {
     name: f.name?.trim() || null,
@@ -492,7 +494,20 @@ function insertBooking(b) {
   return newId;
 }
 
+// Forms send a person's name as two boxes (name_first, name_last). Put them back together as the one stored name.
+function withNames(f) {
+  const out = { ...f };
+  for (const k of Object.keys(f)) {
+    const m = /^(.+)_first$/.exec(k);
+    if (!m || m[1] === 'client') continue;
+    const full = [f[k], f[`${m[1]}_last`]].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
+    if (full || f[m[1]] === undefined) out[m[1]] = full;
+  }
+  return out;
+}
+
 function cleanFirm(f) {
+  f = withNames(f);
   return {
     name: f.name?.trim() || null,
     contact_name: f.contact_name?.trim() || null,
@@ -1634,7 +1649,7 @@ async function handle(req, res) {
   if (p === '/firms' && m === 'GET') return send(res, 200, firmsPageHtml(msg));
   // The office makes every law firm login: active right away, with a one-time temporary password.
   if (p === '/firms/users' && m === 'POST') {
-    const f = await readBody(req);
+    const f = withNames(await readBody(req));
     const v = { firm_id: f.firm_id, firm_name: String(f.firm_name || '').trim().slice(0, 160), name: String(f.name || '').trim().slice(0, 120), email: String(f.email || '').trim().toLowerCase().slice(0, 200) };
     const bad = (t) => send(res, 400, firmsPageHtml('', null, { ...v, error: t }));
     if (!v.name || !EMAIL_RE.test(v.email)) return bad("Type the person's name and a valid email.");
