@@ -457,19 +457,20 @@ function cleanNurse(f) {
 }
 
 // Nurses for a booking's state in dispatch order:
-// anyone below their promised weekly appointments first, then by priority.
+// anyone below their promised appointments for the month first, then by priority.
+// (The column is still called weekly_promise in the database; it now holds the number promised per month.)
 function candidates(b) {
-  const [ws, we] = weekRange(b.dme_date);
+  const ws = `${b.dme_date.slice(0, 7)}-01`, we = `${b.dme_date.slice(0, 7)}-31`; // the calendar month of the exam
   return db.prepare(`
     SELECT n.*, (SELECT COUNT(*) FROM bookings x WHERE x.nurse_id = n.id AND x.cancelled = 0
-                 AND x.dme_date BETWEEN ? AND ?) AS week_count
+                 AND x.dme_date BETWEEN ? AND ?) AS month_count
     FROM nurses n WHERE n.active = 1 AND n.state = ?`).all(ws, we, b.state)
     .map((n) => {
       const away = db.prepare('SELECT * FROM time_off WHERE nurse_id = ? AND start_date <= ? AND end_date >= ? ORDER BY end_date DESC').get(n.id, b.dme_date, b.dme_date);
       const sameDay = db.prepare('SELECT dme_time, city FROM bookings WHERE nurse_id = ? AND dme_date = ? AND cancelled = 0 AND id != ? ORDER BY dme_time').all(n.id, b.dme_date, b.id);
-      return { ...n, away, sameDay, owed: n.weekly_promise > 0 && n.week_count < n.weekly_promise ? 1 : 0 };
+      return { ...n, away, sameDay, week_count: n.month_count, owed: n.weekly_promise > 0 && n.month_count < n.weekly_promise ? 1 : 0 };
     })
-    // Away nurses last; then anyone owed weekly appointments; then the state's priority order.
+    // Away nurses last; then anyone owed appointments this month; then the state's priority order.
     .sort((a, c) => (a.away ? 1 : 0) - (c.away ? 1 : 0) || c.owed - a.owed || a.priority - c.priority || a.name.localeCompare(c.name));
 }
 
