@@ -1271,3 +1271,35 @@ html.pgdark .extras{border-color:#3a4c5c}
 @media (pointer: coarse) and (max-width: 700px) { .form fieldset > .extras, .form fieldset > .feehint { grid-column: 1 / -1; } }
 .form fieldset > .feehint, .form fieldset > .extras, .form fieldset > .feeold { grid-column: 1 / -1; }
 .extras { max-width: 620px; } .feehint { max-width: 620px; box-sizing: border-box; } .feeold { margin: 0; }
+
+/* Ask nurses first */
+.askbox{border:2px solid #7DBDF5;border-radius:12px;padding:14px 16px;margin:0 0 18px;background:rgba(125,189,245,.08)}
+.askbox h3{margin:0 0 8px;font-size:17px}.orassign{margin:6px 0 6px;font-size:15px}
+.askpick{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.askrows{max-height:430px;overflow:auto;border:1px solid rgba(36,22,81,.14);border-radius:10px;background:#fff;margin-bottom:10px}
+.askrow{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border-bottom:1px solid rgba(36,22,81,.08);cursor:pointer;line-height:1.6}
+.askrow:last-child{border-bottom:0}.askrow input{margin-top:5px;width:18px;height:18px;flex:none}
+.askrow.lv3{opacity:.62}.askrow.asked{background:#FFF7E0}
+.askwho{display:block}.askwho .chip{margin-right:3px}
+.reach.ok{color:#1E7B34;font-weight:600}.reach.warn{color:#8A4B00;font-weight:600}.reach.bad{color:#B3261E;font-weight:600}
+.askbox textarea{width:100%;box-sizing:border-box;margin-bottom:8px;padding:8px 10px;border:1px solid #c9d6e6;border-radius:8px;font:inherit}
+.askstatus{background:#fff;border:1px solid rgba(36,22,81,.14);border-radius:10px;padding:10px 12px;margin-bottom:12px;display:grid;gap:6px}
+.askline{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+html.pgdark .askrows,html.pgdark .askstatus{background:#111C25;border-color:#2A3A48}html.pgdark .askrow.asked{background:#3a3214}
+html.pgdark .askbox textarea{background:#1b1740;color:#f2f0ff;border-color:#4a3f8a}
+/* Nurse side of an offer */
+.newmsg.offer{background:#1E7B34}
+.opage{max-width:640px;margin:0 auto}
+.ofacts{width:100%;border-collapse:collapse;margin:4px 0 12px}.ofacts th{text-align:left;vertical-align:top;padding:8px 12px 8px 0;width:36%;color:#51627a;font-weight:600}.ofacts td{padding:8px 0;font-weight:600}
+.ofacts tr{border-bottom:1px solid rgba(36,22,81,.1)}
+.onote{background:#FFF7E0;border-radius:8px;padding:9px 12px}
+.obtns{display:grid;gap:10px;margin:14px 0 8px}.oform{display:grid;gap:8px;margin:0}
+.oform input[name=reason]{padding:10px 12px;border:1px solid #c9d6e6;border-radius:8px;font:inherit}
+.btn.big{font-size:18px;padding:14px 18px;min-height:54px;width:100%;justify-content:center;text-align:center}.btn.yes{background:#1E7B34;color:#fff;border-color:#1E7B34}
+
+.nctable input{width:100%;min-width:110px;box-sizing:border-box;padding:6px 8px;border:1px solid #c9d6e6;border-radius:6px;font:inherit;background:#fff;color:#1c1640}
+.nctable input[name^=zip_]{min-width:74px}.nctable input.need{background:#FFF7E0;border-color:#E0B84C}
+.ncstates{display:flex;flex-wrap:wrap;gap:6px;margin:0}
+html.pgdark .nctable input{background:#1b1740;color:#f2f0ff;border-color:#4a3f8a}html.pgdark .nctable input.need{background:#3a3214}
+label.askrow{flex-direction:row;font-weight:400;font-size:14px;color:inherit;margin:0}
+.askrow .askwho strong{font-size:15px;color:var(--navy)}

@@ -14,6 +14,7 @@ const backup = require('./lib/backup');
 const xero = require('./lib/xero');
 const addr = require('./lib/addr');
 const fees = require('./lib/fees');
+const offers = require('./lib/offers');
 const auto = require('./lib/auto');
 const testdata = require('./lib/testdata');
 const { STATES, DOC_STATUSES, MISSING, prettyTime, prettyDate, prettyStamp, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
@@ -443,6 +444,7 @@ function cleanNurse(f) {
     email: EMAIL_RE.test((f.email || '').trim()) ? f.email.trim().toLowerCase() : null,
     state: STATES.includes(f.state) ? f.state : null,
     city: f.city?.trim() || null,
+    zip: /^\d{5}/.test(String(f.zip || '').trim()) ? String(f.zip).trim().slice(0, 5) : null,
     priority: int(f.priority, 99),
     weekly_promise: int(f.weekly_promise, 0),
     radius_miles: int(f.radius_miles, null),
@@ -511,6 +513,22 @@ async function handle(req, res) {
   if (p === '/style.css') { res.writeHead(200, { 'Content-Type': 'text/css', 'Cache-Control': 'public, max-age=3600' }); return res.end(CSS); }
   if (STATIC[p]) { res.writeHead(200, { 'Content-Type': STATIC[p].type, 'Cache-Control': 'public, max-age=86400' }); return res.end(STATIC[p].body); }
   if (p === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
+
+  // A nurse answers a job offer from the link in her email or text. Looking at the page changes nothing; only pressing a button does.
+  const om = p.match(/^\/o\/([a-f0-9]{32})$/);
+  if (om) {
+    const offer = offers.byToken(om[1]);
+    if (!offer) return send(res, 404, NV.offerPage(null, null, null, { state: 'gone' }));
+    const ob = db.prepare('SELECT * FROM bookings WHERE id = ?').get(offer.booking_id);
+    const on = db.prepare('SELECT * FROM nurses WHERE id = ?').get(offer.nurse_id);
+    if (m === 'POST') {
+      const f = await readBody(req);
+      const r = offers.answer(offer, f.a === 'yes', f.reason, appUrl(req));
+      return send(res, 200, NV.offerPage(offers.byToken(om[1]), r.b || ob, r.n || on, r, offers.facts(r.b || ob, r.n || on, offer.miles)));
+    }
+    const state = !ob || !on ? 'gone' : offer.status === 'yes' ? 'yours' : offer.status === 'no' ? 'declined' : offer.status !== 'asked' || ob.cancelled || ob.nurse_id ? 'closed' : 'open';
+    return send(res, 200, NV.offerPage(offer, ob, on, { state }, ob && on ? offers.facts(ob, on, offer.miles) : []));
+  }
 
   // Smart address box. Past job addresses are for the office only; Google's address search is for everyone filling in a form.
   if ((p === '/addr/suggest' || p === '/addr/place') && m === 'GET') {
@@ -824,6 +842,17 @@ async function handle(req, res) {
     const nurseNew = () => NV.setNew(db.prepare(`SELECT x.booking_id, b.client_name, b.dme_date FROM exam_notes x JOIN bookings b ON b.id = x.booking_id
       WHERE b.nurse_id = ? AND x.party = 'nurse' AND x.author = 'office' AND x.seen_at IS NULL GROUP BY x.booking_id ORDER BY MAX(x.created_at) DESC LIMIT 5`).all(nurse.id));
     nurseNew();
+    const myOffers = offers.forNurse(nurse.id).map((o) => { const ob = db.prepare('SELECT * FROM bookings WHERE id = ?').get(o.booking_id); return { ...o, facts: offers.facts(ob, nurse, o.miles) }; });
+    NV.setOffers(myOffers);
+    if (p === '/nurse/offers' && m === 'GET') return send(res, 200, NV.offersPage(nurse, myOffers, nmsg));
+    if ((mm = p.match(/^\/nurse\/offers\/(\d+)$/)) && m === 'POST') {
+      const offer = db.prepare('SELECT * FROM job_offers WHERE id = ? AND nurse_id = ?').get(Number(mm[1]), nurse.id);
+      if (!offer) return redirect(res, '/nurse/offers');
+      const f = await readBody(req);
+      const r = offers.answer(offer, f.a === 'yes', f.reason, appUrl(req));
+      const say = r.state === 'yours' ? 'It is yours. The exam is now in your list with the client details.' : r.state === 'declined' ? 'Thanks for letting us know.' : 'Thanks. That one has already been covered.';
+      return redirect(res, `${r.state === 'yours' ? '/nurse/b/' + offer.booking_id : '/nurse/offers'}?msg=${encodeURIComponent(say)}`);
+    }
     const td = today();
     if (p === '/nurse' && m === 'GET') {
       const rows = db.prepare(`${BOOKING_SELECT} WHERE b.nurse_id = ? AND b.dme_date >= ? ORDER BY b.dme_date, b.dme_time`).all(nurse.id, td);
@@ -1325,6 +1354,30 @@ async function handle(req, res) {
     mailer.queueEmail({ to: c.email, subject, text: body, kind: 'reminder', bookingId: id, recipient: who });
     return back(mailer.enabled() ? `Email sent to the ${label}.` : `Email to the ${label} saved. It goes out once email is set up (App Password on Render).`);
   }
+  // Ask nurses first: the ranked list (loaded into the Nurse tab), asking, and stopping.
+  if ((mm = p.match(/^\/bookings\/(\d+)\/ask(-stop)?$/))) {
+    const id = Number(mm[1]);
+    const b = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+    if (!b) return send(res, 404, V.notFound());
+    if (m === 'GET' && !mm[2]) {
+      const r = await offers.rank(b);
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(V.askPanel(b, r, offers.forBooking(id), appUrl(req)));
+    }
+    if (m === 'POST' && mm[2]) {
+      offers.closeOthers(b, null, 'stopped', appUrl(req));
+      logEvent(id, 'Office stopped asking nurses about this job');
+      return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Stopped asking. The nurses still waiting were told it is no longer needed.')}#nurse`);
+    }
+    if (m === 'POST') {
+      if (b.nurse_id) return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('This job already has a nurse. Unassign her first if you want to ask others.')}#nurse`);
+      const f = await readBody(req);
+      const ids = Object.keys(f).filter((k) => /^n_\d+$/.test(k)).map((k) => Number(k.slice(2)));
+      if (!ids.length) return redirect(res, `/bookings/${id}?msg=${encodeURIComponent('Tick at least one nurse to ask.')}#nurse`);
+      const r = await offers.ask(b, ids, String(f.note || '').trim().slice(0, 500), appUrl(req));
+      return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(`Asked ${r.asked.length} nurse${r.asked.length === 1 ? '' : 's'}${r.asked.length ? ': ' + r.asked.join(', ') : ''}.${r.skipped.length ? ` Not asked (already asked, or no way to reach them): ${r.skipped.join(', ')}.` : ''} The first to say yes is assigned automatically.`)}#nurse`);
+    }
+  }
   if ((mm = p.match(/^\/bookings\/(\d+)(\/(assign|unassign|docs))?$/))) {
     const id = Number(mm[1]);
     const b = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(id);
@@ -1349,6 +1402,8 @@ async function handle(req, res) {
       const prev = db.prepare('SELECT n.id, n.name FROM bookings b JOIN nurses n ON n.id = b.nurse_id WHERE b.id = ?').get(id);
       db.prepare('UPDATE bookings SET nurse_id = ?, client_called = 0 WHERE id = ?').run(n.id, id);
       if (!prev) logEvent(id, `Nurse assigned: ${n.name}`); else if (prev.id !== n.id) logEvent(id, `Nurse changed from ${prev.name} to ${n.name}`);
+      db.prepare("UPDATE job_offers SET status = 'yes', answered_at = datetime('now') WHERE booking_id = ? AND nurse_id = ? AND status = 'asked'").run(id, n.id);
+      offers.closeOthers(b, n.id, 'filled', appUrl(req)); // anyone else who was asked is told it is covered
       const autoSent = auto.onAssign(id, appUrl(req));
       return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(`${n.name} assigned.${autoSent ? ` ${autoSent} automatic message${autoSent > 1 ? 's' : ''} queued.` : ' Let the client know who their nurse is.'}`)}`);
     }
@@ -1409,9 +1464,31 @@ async function handle(req, res) {
     const n = cleanNurse(await readBody(req));
     if (!n.name || !n.state) return send(res, 400, V.nurseEditPage(n, 'Name and state are required.'));
     if (n.email && db.prepare('SELECT 1 FROM nurses WHERE lower(email) = ?').get(n.email)) return send(res, 400, V.nurseEditPage(n, 'Another nurse already uses that email.'));
-    const nid = db.prepare(`INSERT INTO nurses (name, phone, email, state, city, priority, weekly_promise, radius_miles, active, notes)
-      VALUES (:name, :phone, :email, :state, :city, :priority, :weekly_promise, :radius_miles, :active, :notes)`).run(n).lastInsertRowid;
+    const nid = db.prepare(`INSERT INTO nurses (name, phone, email, state, city, zip, priority, weekly_promise, radius_miles, active, notes)
+      VALUES (:name, :phone, :email, :state, :city, :zip, :priority, :weekly_promise, :radius_miles, :active, :notes)`).run(n).lastInsertRowid;
     return redirect(res, `/nurses/${nid}?msg=${encodeURIComponent('Nurse added.' + (n.email ? ' You can send her an app invite below.' : ''))}`);
+  }
+  // Fill in nurses' home ZIP codes, emails and phones in one sheet (needed to find the closest nurse and to ask her).
+  if (p === '/nurses/contacts') {
+    if (m === 'POST') {
+      const f = await readBody(req);
+      let changed = 0; const clash = [];
+      for (const n of db.prepare('SELECT * FROM nurses').all()) {
+        if (f[`zip_${n.id}`] === undefined) continue;
+        const zip = /^\d{5}/.test(String(f[`zip_${n.id}`]).trim()) ? String(f[`zip_${n.id}`]).trim().slice(0, 5) : null;
+        const city = String(f[`city_${n.id}`] || '').trim() || null;
+        const phone = String(f[`phone_${n.id}`] || '').trim() || null;
+        let email = EMAIL_RE.test(String(f[`email_${n.id}`] || '').trim()) ? String(f[`email_${n.id}`]).trim().toLowerCase() : null;
+        if (email && email !== (n.email || '').toLowerCase() && db.prepare('SELECT 1 FROM nurses WHERE lower(email) = ? AND id != ?').get(email, n.id)) { clash.push(n.name); email = n.email; }
+        if (zip === (n.zip || null) && city === (n.city || null) && phone === (n.phone || null) && email === (n.email || null)) continue;
+        db.prepare('UPDATE nurses SET zip = ?, city = ?, phone = ?, email = ? WHERE id = ?').run(zip, city, phone, email, n.id); changed++;
+      }
+      return redirect(res, `/nurses/contacts?state=${encodeURIComponent(f.state || '')}&msg=${encodeURIComponent(`Saved. ${changed} nurse${changed === 1 ? '' : 's'} updated.${clash.length ? ` Email not changed for ${clash.join(', ')}: another nurse already uses it.` : ''}`)}`);
+    }
+    const st = STATES.includes(url.searchParams.get('state')) ? url.searchParams.get('state') : '';
+    const rows = db.prepare(`SELECT id, name, state, city, zip, phone, email, (password_hash IS NOT NULL) AS in_app FROM nurses WHERE active = 1 ${st ? 'AND state = ?' : ''} ORDER BY state, name COLLATE NOCASE`).all(...(st ? [st] : []));
+    const states = db.prepare('SELECT state, COUNT(*) c FROM nurses WHERE active = 1 GROUP BY state ORDER BY c DESC').all();
+    return send(res, 200, V.nurseContactsPage(rows, states, st, msg));
   }
   // Priority order per state: drag to reorder, then save.
   if (p === '/nurses/order') {
@@ -1516,7 +1593,7 @@ async function handle(req, res) {
       if (c.email && db.prepare('SELECT 1 FROM nurses WHERE lower(email) = ? AND id != ?').get(c.email, id)) return send(res, 400, V.nurseEditPage({ ...n, ...c, id }, 'Another nurse already uses that email.', hist));
       // Changing her email or turning her off signs her out.
       const bump = (c.email || '') !== (n.email || '') || (!c.active && n.active) ? 1 : 0;
-      db.prepare(`UPDATE nurses SET name=:name, phone=:phone, email=:email, state=:state, city=:city, priority=:priority, weekly_promise=:weekly_promise,
+      db.prepare(`UPDATE nurses SET name=:name, phone=:phone, email=:email, state=:state, city=:city, zip=:zip, priority=:priority, weekly_promise=:weekly_promise,
         radius_miles=:radius_miles, active=:active, notes=:notes, session_version = session_version + :bump WHERE id=:id`).run({ ...c, id, bump });
       return redirect(res, `/nurses/${id}?msg=Saved.`);
     }
@@ -1917,6 +1994,7 @@ async function handle(req, res) {
 
 backup.start();
 xero.register({ logEvent, feeNumber: V.feeNumber });
+offers.register({ logEvent, emit: (e) => live.emit(e), mailer, onAssign: (id, base) => auto.onAssign(id, base), candidates, officeEmail: V.OFFICE_EMAIL });
 xero.start();
 db.learnDoctors();
 db.learnPeople();
