@@ -15,6 +15,7 @@ const xero = require('./lib/xero');
 const addr = require('./lib/addr');
 const fees = require('./lib/fees');
 const offers = require('./lib/offers');
+const gmail = require('./lib/gmail');
 const auto = require('./lib/auto');
 const testdata = require('./lib/testdata');
 const { STATES, DOC_STATUSES, MISSING, prettyTime, prettyDate, prettyStamp, today, addDays, weekRange, readBody, parseCookies } = require('./lib/util');
@@ -135,15 +136,17 @@ function textGroups(t, base = '') {
 // The office writes an in-app message to the nurse or the law firm on one exam. People with an account get an email nudge to open it.
 function officeMessage(b, party, body, base) {
   db.prepare("INSERT INTO exam_notes (booking_id, nurse_id, author, body, party) VALUES (?, ?, 'office', ?, ?)").run(b.id, party === 'nurse' ? b.nurse_id : null, body, party);
-  const nudge = (to, name, link, recipient) => mailer.queueEmail({ to, kind: 'message', bookingId: b.id, recipient, subject: `New message from Nutris about ${prettyDate(b.dme_date)}`,
-    text: `Hello${name ? ' ' + String(name).split(' ')[0] : ''},\n\nYou have a new message from the Nutris office about the exam on ${prettyDate(b.dme_date)}. Open it here to read and reply:\n\n${link}\n\n${recipient === 'nurse' ? 'Thank you,\nNutris' : 'Thank you for choosing Nutris'}` });
+  // The same words go out by email. The person can answer in their Nutris account or just reply to the email.
+  const mail = (to, name, link, recipient) => mailer.queueEmail({ to, kind: 'message', bookingId: b.id, recipient, subject: `Message from Nutris about the exam on ${prettyDate(b.dme_date)}`,
+    text: `Hello${name ? ' ' + String(name).split(' ')[0] : ''},\n\nA message from the Nutris office about the exam on ${prettyDate(b.dme_date)}${b.dme_time ? ' at ' + prettyTime(b.dme_time) : ''}:\n\n${body}\n\n${link ? `You can reply to this email, or answer in your Nutris account:\n\n${link}` : 'You can reply to this email.'}\n\n${recipient === 'nurse' ? 'Thank you,\nNutris' : 'Thank you for choosing Nutris'}` });
   let told = 0;
   if (party === 'nurse') {
     const n = b.nurse_id && db.prepare('SELECT * FROM nurses WHERE id = ?').get(b.nurse_id);
-    if (n && n.password_hash && n.email && nudge(n.email, n.name, `${base}/nurse/b/${b.id}#notes`, 'nurse')) told++;
+    if (n && n.email && mail(n.email, n.name, n.password_hash ? `${base}/nurse/b/${b.id}#notes` : '', 'nurse')) told++;
   } else {
     const users = db.prepare("SELECT * FROM firm_users WHERE status = 'active' AND (id = ? OR (firm_id IS NOT NULL AND firm_id = ?))").all(b.firm_user_id || 0, b.firm_id || 0);
-    for (const u of users) if (nudge(u.email, u.name, `${base}/firm/b/${b.id}#messages`, 'firm')) told++;
+    for (const u of users) if (mail(u.email, u.name, `${base}/firm/b/${b.id}#messages`, 'firm')) told++;
+    if (!users.length && b.requested_email && mail(b.requested_email, b.requested_by, '', 'firm')) told++;
   }
   logEvent(b.id, `Office sent an app message to the ${party === 'nurse' ? 'nurse' : 'law firm'}`);
   return told;
@@ -1038,8 +1041,8 @@ async function handle(req, res) {
     const told = officeMessage(b, party, body, appUrl(req));
     db.prepare("UPDATE exam_notes SET read_at = datetime('now') WHERE booking_id = ? AND party = ? AND author <> 'office' AND read_at IS NULL").run(id, party);
     const who = party === 'firm' ? 'law firm' : 'nurse';
-    if (toInbox) return redirect(res, `/messages?msg=${encodeURIComponent(told ? `Message sent. The ${who} sees it in the app and got an email saying it is there.` : `Message saved, but the ${who} has no Nutris account yet, so nobody was told. Create the account, or send an email instead.`)}`);
-    return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(told ? `Message sent. The ${who} sees it in the app and got an email saying it is there.` : `Message saved. The ${who} has no Nutris account yet, so nobody was told. Create the account, or send an email instead.`)}#${party === 'firm' ? 'firmmsgs' : 'notes'}`);
+    if (toInbox) return redirect(res, `/messages?msg=${encodeURIComponent(told ? `Message sent to the ${who} by email. It also shows in their Nutris account, and their reply comes back here.` : `Message saved, but there is no email on file for the ${who}, so nobody was told. Add their email first.`)}`);
+    return redirect(res, `/bookings/${id}?msg=${encodeURIComponent(told ? `Message sent to the ${who} by email. It also shows in their Nutris account, and their reply comes back here.` : `Message saved, but there is no email on file for the ${who}, so nobody was told. Add their email first.`)}#${party === 'firm' ? 'firmmsgs' : 'notes'}`);
   }
   if (p === '/notes' && m === 'GET') {
     const rows = db.prepare(NOTE_SELECT + " WHERE x.author = 'nurse' ORDER BY (x.read_at IS NULL) DESC, x.created_at DESC LIMIT 300").all();
@@ -1187,11 +1190,11 @@ async function handle(req, res) {
       if (!body) return back('Type a note first.');
       if (f.to === 'nurse' && b.nurse_id) {
         const told = officeMessage(b, 'nurse', body, appUrl(req));
-        return back(told ? 'Message sent to the nurse. It is in the app and an email says it is there.' : 'Message saved. The nurse has no Nutris account yet, so nobody was told.');
+        return back(told ? 'Message sent to the nurse by email. It also shows in the nurse app, and the reply comes back here.' : 'Message saved, but the nurse has no email on file, so nobody was told.');
       }
       if (f.to === 'firm') {
         const told = officeMessage(b, 'firm', body, appUrl(req));
-        return back(told ? 'Message sent to the law firm. It is in their account and an email says it is there.' : 'Message saved, but this law firm has no Nutris account yet, so nobody was told. Create their account or send an email instead.');
+        return back(told ? 'Message sent to the law firm by email. It also shows in their Nutris account, and the reply comes back here.' : 'Message saved, but there is no email on file for this law firm, so nobody was told.');
       }
       db.prepare('INSERT INTO booking_activity (booking_id, body) VALUES (?, ?)').run(id, body);
       return back('Note added.');
@@ -1722,13 +1725,27 @@ async function handle(req, res) {
     const bar = `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;background:#16212B;color:#fff;padding:12px 18px;font-size:14px;">Sample of the email to <strong>${who}</strong> (made-up people) · Subject: <strong>${pv.subject.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</strong><div style="color:#9FD9F3;font-size:12px;margin-top:4px;">Text version: ${pv.text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</div></div>`;
     return send(res, 200, pv.html.replace('<body style="margin:0;padding:0;background:#EEF2F5;">', '<body style="margin:0;padding:0;background:#EEF2F5;">' + bar));
   }
+  // ---------- Connect Gmail (office only): send as the office mailbox and read replies, by a one-time Google sign-in ----------
+  if (p === '/gmail/connect' && m === 'GET') return redirect(res, gmail.configured() ? gmail.authUrl(appUrl(req)) : '/automations');
+  if (p === '/gmail/callback' && m === 'GET') {
+    if (url.searchParams.get('error')) return redirect(res, '/automations?msg=' + encodeURIComponent('Gmail was not connected: the request was declined on Google\'s screen.'));
+    try {
+      const who = await gmail.finishConnect(url.searchParams.get('code') || '', url.searchParams.get('state') || '', appUrl(req), mailer.FROM_EMAIL);
+      return redirect(res, '/automations?msg=' + encodeURIComponent(`Gmail connected as ${who}. Press Send a test email to confirm.`));
+    } catch (e) { return redirect(res, '/automations?msg=' + encodeURIComponent(e.message)); }
+  }
+  if (p === '/gmail/disconnect' && m === 'POST') { gmail.disconnect(); return redirect(res, '/automations?msg=' + encodeURIComponent('Gmail disconnected. Emails will not send until it is connected again.')); }
+  if (p === '/gmail/check' && m === 'POST') {
+    try { const r = await gmail.check(); return redirect(res, '/automations?msg=' + encodeURIComponent(`Checked the inbox for replies: ${r.found} new.`)); }
+    catch (e) { return redirect(res, '/automations?msg=' + encodeURIComponent('Could not check Gmail: ' + e.message)); }
+  }
   // Send one test email right now and show exactly what the mail server answered.
   if (p === '/automations/test-email' && m === 'POST') {
-    if (!mailer.enabled()) return redirect(res, '/automations?msg=' + encodeURIComponent('Email is not set up: the SMTP_PASS setting is missing in Render (or EMAIL_OFF is on).'));
+    if (!mailer.enabled()) return redirect(res, '/automations?msg=' + encodeURIComponent('Email is not connected yet. Use Connect Gmail on this page.'));
     const f = await readBody(req);
     const to = EMAIL_RE.test(String(f.to || '').trim()) ? String(f.to).trim() : V.OFFICE_EMAIL;
     try {
-      await mailer.smtpSend({ to, subject: 'Nutris test email', text: `This is a test email from the Nutris app.\n\nIf you are reading this, email sending works.\n\nThank you,\nNutris` });
+      await mailer.sendNow({ to, subject: 'Nutris test email', text: `This is a test email from the Nutris app.\n\nIf you are reading this, email sending works.\n\nThank you,\nNutris` });
       return redirect(res, '/automations?msg=' + encodeURIComponent(`Test email sent to ${to}. Check that inbox (and its spam folder).`));
     } catch (e) {
       const raw = String(e.message || e);
@@ -1758,7 +1775,7 @@ async function handle(req, res) {
       return redirect(res, `/automations?msg=${encodeURIComponent(note)}`);
     }
     const recent = db.prepare("SELECT * FROM outbox WHERE kind = 'auto' ORDER BY id DESC LIMIT 100").all();
-    return send(res, 200, FV.automationsPage(auto.getSettings(), auto.RULES, recent, mailer.enabled(), msg, { textOn: mailer.textEnabled(), hook: `${appUrl(req)}/twilio/inbound` }));
+    return send(res, 200, FV.automationsPage(auto.getSettings(), auto.RULES, recent, mailer.enabled(), msg, { textOn: mailer.textEnabled(), hook: `${appUrl(req)}/twilio/inbound`, gm: gmail.status(), gmRedirect: gmail.redirectUri(appUrl(req)), via: mailer.via(), office: mailer.FROM_EMAIL }));
   }
   // Messages: every conversation with nurses and law firms in one place, plus a box to start a new one.
   if (p === '/messages' && m === 'GET') {
@@ -1771,8 +1788,8 @@ async function handle(req, res) {
       const th = threads.get(k); th.list.push(x); th.last = x.created_at;
       if (x.author !== 'office' && !x.read_at) th.unread++;
     }
-    const people = db.prepare(`SELECT b.id, b.client_name, b.dme_date, b.law_firm, b.requested_by, b.nurse_id, b.firm_id, b.firm_user_id, n.name AS nurse_name, (n.password_hash IS NOT NULL) AS nurse_on_app,
-      EXISTS(SELECT 1 FROM firm_users u WHERE u.status = 'active' AND (u.id = b.firm_user_id OR (u.firm_id IS NOT NULL AND u.firm_id = b.firm_id))) AS firm_on_app
+    const people = db.prepare(`SELECT b.id, b.client_name, b.dme_date, b.law_firm, b.requested_by, b.nurse_id, b.firm_id, b.firm_user_id, n.name AS nurse_name, (n.email IS NOT NULL AND n.email <> '') AS nurse_on_app,
+      (b.requested_email IS NOT NULL AND b.requested_email <> '' OR EXISTS(SELECT 1 FROM firm_users u WHERE u.status = 'active' AND (u.id = b.firm_user_id OR (u.firm_id IS NOT NULL AND u.firm_id = b.firm_id)))) AS firm_on_app
       FROM bookings b LEFT JOIN nurses n ON n.id = b.nurse_id WHERE b.cancelled = 0 AND b.dme_date BETWEEN ? AND ? ORDER BY b.dme_date, b.dme_time`).all(addDays(t, -30), addDays(t, 60));
     return send(res, 200, FV.messagesPage([...threads.values()].sort((a, z) => (z.unread ? 1 : 0) - (a.unread ? 1 : 0) || String(z.last).localeCompare(String(a.last))), people, msg));
   }
@@ -2012,6 +2029,28 @@ async function handle(req, res) {
 backup.start();
 xero.register({ logEvent, feeNumber: V.feeNumber });
 offers.register({ logEvent, emit: (e) => live.emit(e), mailer, onAssign: (id, base) => auto.onAssign(id, base), candidates, officeEmail: V.OFFICE_EMAIL });
+// A reply to one of our emails arrives in the office inbox: put it in the same conversation in the app.
+gmail.register({ onReply({ bookingId, from, fromName, text }) {
+  const b = db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId);
+  if (!b) return;
+  const nurse = b.nurse_id ? db.prepare('SELECT * FROM nurses WHERE id = ?').get(b.nurse_id) : null;
+  const firmUser = db.prepare("SELECT * FROM firm_users WHERE lower(email) = ? AND (id = ? OR (firm_id IS NOT NULL AND firm_id = ?))").get(from, b.firm_user_id || 0, b.firm_id || 0);
+  if (nurse && String(nurse.email || '').toLowerCase() === from) {
+    db.prepare("INSERT INTO exam_notes (booking_id, nurse_id, author, body, party) VALUES (?, ?, 'nurse', ?, 'nurse')").run(b.id, nurse.id, text);
+    logEvent(b.id, `Nurse (${nurse.name}) replied by email`);
+    live.emit({ t: 'msg', b: b.id, from: nurse.name, about: b.client_name || '', at: 'activity' });
+  } else if (firmUser || String(b.requested_email || '').toLowerCase() === from) {
+    const name = (firmUser && firmUser.name) || b.requested_by || fromName || from;
+    db.prepare("INSERT INTO exam_notes (booking_id, nurse_id, author, body, party) VALUES (?, NULL, 'firm', ?, 'firm')").run(b.id, `${name}: ${text}`);
+    logEvent(b.id, `Law firm (${name}) replied by email`);
+    live.emit({ t: 'msg', b: b.id, from: b.law_firm || name, about: b.client_name || '', at: 'activity' });
+  } else {
+    // Someone else answered (for example the client): the office sees it in Job Notes, nobody else does.
+    logEvent(b.id, `Email reply from ${fromName || from} <${from}>: ${text.slice(0, 1500)}`);
+    live.emit({ t: 'msg', b: b.id, from: fromName || from, about: b.client_name || '', at: 'activity' });
+  }
+} });
+gmail.start();
 xero.start();
 db.learnDoctors();
 db.learnPeople();
